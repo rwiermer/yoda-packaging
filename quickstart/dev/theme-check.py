@@ -7,8 +7,8 @@ Usage: theme-check.py <portal-url> <theme-dir|-> <rods-password-file> [<demo-pas
 For each user (anonymous, rods, and the ./yoda demo users when they exist) it requests the pages
 below and checks that each answers with its expected status and a complete HTML page. It then
 fetches every /assets/ file those pages refer to, so a template that points to a missing file
-shows up, and compares each file in the theme's static folders with what the portal serves, which
-proves the theme is the active one. With --screenshots it also opens each page in Chromium
+shows up, and compares each file in the theme's static folders with what the portal serves.
+With --screenshots it also opens each page in Chromium
 (Playwright), saves a full-page PNG and reports JavaScript errors and failed requests.
 Exit status 1 when anything failed.
 """

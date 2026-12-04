@@ -86,8 +86,33 @@ grep -q "metadata saved" /tmp/demo.txt || fail "./yoda demo did not save the sam
 ./yoda demo >/tmp/demo2.txt 2>&1 || { cat /tmp/demo2.txt; fail "./yoda demo (second run)"; }
 ! grep -qiE " (created|uploaded|saved)|error" /tmp/demo2.txt || fail "./yoda demo is not idempotent: $(cat /tmp/demo2.txt)"
 python3 "$here/tests/demo-smoke.py" "https://localhost:$port" config/demo_user_password || fail "demo users and data"
-# Portal themes (docs/portal-themes.md): a copy of a portal theme passes the check on every page as
-# every demo user; a template error fails it, and the stock theme comes back.
+# Portal themes (docs/portal-themes.md): check rendered edits, live reload and bundled-name overrides.
+theme_page() { curl -fsSk --noproxy '*' -A yoda-theme-check "https://localhost:$port/"; }
+./yoda theme new citest >/dev/null || fail "./yoda theme new starter"
+printf '\n<p>quickstart-theme-first</p>\n' >> config/themes/citest/index_not_authenticated.html
+./yoda theme use citest >/dev/null || fail "./yoda theme use starter"
+page="$(theme_page)" || fail "cannot fetch starter page"
+grep -q 'quickstart-theme-first' <<<"$page" || fail "starter template not rendered"
+printf '\n<p>quickstart-theme-edited</p>\n' >> config/themes/citest/index_not_authenticated.html
+page="$(theme_page)" || fail "cannot fetch edited page"
+grep -q 'quickstart-theme-edited' <<<"$page" || fail "theme template edit not reloaded"
+./yoda theme use uu >/dev/null || fail "./yoda theme use uu"
+page="$(theme_page)" || fail "cannot fetch default page"
+! grep -q 'quickstart-theme-first' <<<"$page" || fail "starter template still rendered after switching"
+! ./yoda theme check citest --users anonymous >/tmp/theme-inactive.txt 2>&1 || fail "inactive theme check passed"
+grep -q "not active" /tmp/theme-inactive.txt || fail "inactive theme not reported"
+rm -rf config/themes/citest
+./yoda theme new vu >/dev/null || fail "./yoda theme new with bundled name"
+printf '\n<p>quickstart-site-vu</p>\n' >> config/themes/vu/index_not_authenticated.html
+./yoda theme use vu >/dev/null || fail "./yoda theme use site override"
+page="$(theme_page)" || fail "cannot fetch site vu page"
+grep -q 'quickstart-site-vu' <<<"$page" || fail "site theme did not override bundled vu"
+rm -rf config/themes/vu
+./yoda theme use vu >/dev/null || fail "./yoda theme use bundled vu"
+page="$(theme_page)" || fail "cannot fetch bundled vu page"
+! grep -q 'quickstart-site-vu' <<<"$page" || fail "removed site override still rendered"
+
+# A copied theme passes the check for every demo user; template errors fail it.
 ./yoda theme new citest --from vu >/dev/null || fail "./yoda theme new"
 ./yoda theme use citest >/dev/null || fail "./yoda theme use"
 ./yoda theme check >/tmp/theme.txt 2>&1 || { cat /tmp/theme.txt; fail "./yoda theme check (vu copy)"; }

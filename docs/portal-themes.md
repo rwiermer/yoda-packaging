@@ -78,8 +78,9 @@ reloading. So:
 | A **new** template, overriding one the portal had already used | after `./yoda theme use <name>`: the portal keeps using its cached stock template until its processes restart |
 | A **new** theme directory | after `./yoda theme use <name>`, which restarts the portal once so it can find the theme |
 
-`./yoda theme use` takes about 5 seconds. It restarts the portal's processes (not the container),
-so signed-in users sign in again.
+`./yoda theme use` restarts the portal container, refreshes the theme links and clears the template
+cache, so signed-in users sign in again. Site themes also take precedence when they share a name
+with a bundled theme; use this command again after adding or removing such an override.
 
 Switch with `./yoda theme use` rather than the theme menu on the portal's admin page. Both save
 the same setting, but in Yoda 2.1.4 the admin page keeps serving templates of the previous theme
@@ -131,7 +132,9 @@ It runs in three steps and exits with status 1 when any of them fails:
    search, file viewer, the user pages, the admin page for `rods`, and a missing page for the 404
    template. Each must answer as expected with a complete HTML page. It then fetches every
    `/assets/` file those pages refer to, and compares each file in the theme's static folders
-   with what the portal serves. That proves the theme is the active one.
+   with what the portal serves. The check also requires the requested theme to be active.
+   Asset comparisons do not prove that a template is rendered; edit the template and reload its
+   page to verify the change.
 3. **Portal log**: any error the portal logged during the run, one line per distinct error, such
    as `jinja2.exceptions.TemplateNotFound: header.html`.
 

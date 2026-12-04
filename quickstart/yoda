@@ -320,11 +320,10 @@ theme)
     echo "Next: ./yoda theme use $name, then edit and reload the page. ./yoda theme check $name tests it." ;;
   use)
     okname "${1:-}"; name="$1"; running
-    # The portal links the themes it can use at start; restart it once for a theme it does not know yet.
-    if [ "$name" != uu ] && ! pexec test -d "/var/lib/yoda/portal/themes/$name"; then
-      [ -d "config/themes/$name" ] || { echo "no theme $name in config/themes/ or the portal"; exit 1; }
-      echo "linking the new theme: restarting the portal"
-      docker compose restart portal >/dev/null 2>&1
+    if [ "$name" != uu ] && [ ! -d "config/themes/$name" ] \
+      && ! pexec test -d "/usr/share/yoda/portal/themes/$name" \
+      && ! pexec test -d "/usr/share/yoda/themes/$name"; then
+      echo "no theme $name in config/themes/ or the portal"; exit 1
     fi
     # The theme the admin page saved wins over portal.theme in yoda.yml: set it where the portal reads it.
     pexec /usr/lib/yoda/portal/venv/bin/python -c 'import json, sys
@@ -332,14 +331,18 @@ p = "/var/lib/yoda/portal/config/admin_settings.json"
 try: d = json.load(open(p))
 except FileNotFoundError: d = {}
 d["YODA_THEME"] = sys.argv[1]; json.dump(d, open(p, "w"))' "$name"
-    # A graceful Apache restart starts fresh portal processes, with a clean template cache.
-    pexec kill -USR1 1
+    # Startup refreshes theme links, including site themes that override a bundled theme.
+    # It also starts fresh portal processes with a clean template cache.
+    docker compose restart portal >/dev/null
     wait_portal
     echo "theme $name is active. Signed-in users sign in again." ;;
   check)
     running
     name=; case "${1:-}" in ""|-*) ;; *) name="$1"; shift ;; esac
-    name="${name:-$(active)}"; name="${name:-uu}"; okname "$name"
+    current="$(active)"
+    [ -n "$current" ] || { echo "cannot determine the active theme from the portal settings"; exit 1; }
+    name="${name:-$current}"; okname "$name"
+    [ "$name" = "$current" ] || { echo "theme $name is not active (active: $current): ./yoda theme use $name"; exit 1; }
     shots=; extra=()
     while [ $# -gt 0 ]; do case "$1" in
       --screenshots) shots="$2"; shift 2 ;;
@@ -347,7 +350,7 @@ d["YODA_THEME"] = sys.argv[1]; json.dump(d, open(p, "w"))' "$name"
       --dark) extra+=(--dark); shift ;;
       *) echo "usage: ./yoda theme check [NAME] [--screenshots DIR [--dark]] [--users rods,researcher,...]"; exit 2 ;; esac; done
     since="$(date -u +%Y-%m-%dT%H:%M:%SZ)"; rc=0
-    if [ "$name" != uu ]; then
+    if [ "$name" != uu ] || [ -d config/themes/uu ]; then
       echo "== lint"
       pexec /usr/lib/yoda/portal/venv/bin/python -I - "$name" < dev/theme-lint.py || rc=1
     fi
