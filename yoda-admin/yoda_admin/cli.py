@@ -10,19 +10,20 @@ from typing import Any, Dict, List
 
 import yaml
 
-from . import __version__, check, davrods, jobs, paths, portal, render, secrets, zone
+from . import __version__, check, davrods, jobs, paths, portal, public, render, secrets, zone
 from . import config as cfgmod
 
 
 def installed_components() -> List[str]:
-    found = [c for c in ("ruleset", "portal", "davrods", "pam") if os.path.exists(paths.p(f"/usr/share/yoda/{c}/VERSION"))]
+    found = [c for c in ("ruleset", "portal", "davrods", "pam", "public")
+             if os.path.exists(paths.p(f"/usr/share/yoda/{c}/VERSION"))]
     if "ruleset" in found:
         found.insert(1, "irods")       # the provider: iRODS settings that come from yoda.yml
     return found
 
 
 def release_version() -> str:
-    for c in ("ruleset", "portal", "davrods", "pam", "admin"):
+    for c in ("ruleset", "portal", "davrods", "pam", "public", "admin"):
         f = paths.p(f"/usr/share/yoda/{c}/VERSION")
         if os.path.exists(f):
             with open(f) as fh:
@@ -201,7 +202,7 @@ def main(argv: List[str] = None) -> int:
     cs = c.add_subparsers(dest="action", required=True)
     cs.add_parser("validate")
     r = cs.add_parser("render")
-    r.add_argument("--component", action="append", choices=["ruleset", "irods", "portal", "davrods", "pam"],
+    r.add_argument("--component", action="append", choices=["ruleset", "irods", "portal", "davrods", "pam", "public"],
                    help="default: the installed components")
     r.add_argument("--check", action="store_true",
                    help="write nothing; list the files that differ from the configuration (drift)")
@@ -250,6 +251,15 @@ def main(argv: List[str] = None) -> int:
     pbs = pb.add_subparsers(dest="action", required=True)
     pbs.add_parser("pubkey", help="the provider's public key, for public.inbox_authorized_keys on the public host")
     pbs.add_parser("hostkey", help="the inbox host key, for publication.public_host_key on the provider")
+
+    pu = sub.add_parser("public", help="run the public host's services (systemd units and container roles)")
+    pus = pu.add_subparsers(dest="action", required=True)
+    pus.add_parser("run", help="moai (OAI-PMH) and the landing pages")
+    ph = pus.add_parser("harvest", help="load new metadata into moai (update_moai)")
+    ph.add_argument("--loop", type=int, metavar="SECS", help="repeat every SECS seconds (containers)")
+    pin = pus.add_parser("inbox", help="sshd for the inbox account, as that user (containers)")
+    pin.add_argument("--port", type=int, default=2222)
+    pus.add_parser("command", help="print the command `run` would execute")
 
     ch = sub.add_parser("check", help="conformance and health report")
     ch.add_argument("--zone", action="store_true", help="also query the zone version")
@@ -370,6 +380,22 @@ def main(argv: List[str] = None) -> int:
             print(f"no {what} on this host: run `yoda-admin secrets init`", file=sys.stderr)
             return 1
         print(key)
+        return 0
+
+    if a.cmd == "public":
+        raw = _load(a)
+        full = cfgmod.with_defaults(raw)
+        if a.action == "command":
+            print(" ".join(public.web_command(full)))
+            return 0
+        if os.access(public.gen_dir(), os.W_OK) or os.access(paths.GENERATED, os.W_OK):
+            render.render_all(raw, ["public"], release_version())
+        if a.action == "run":
+            cmd = public.web_command(full)
+            os.execv(cmd[0], cmd)
+        if a.action == "harvest":
+            return public.harvest(a.loop)
+        public.inbox_run(full, a.port)
         return 0
 
     if a.cmd == "check":

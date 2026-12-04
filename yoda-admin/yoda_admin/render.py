@@ -454,6 +454,17 @@ def render_all(raw: Dict[str, Any], components: List[str], version: str,
         p = paths.p(pam.PAM_FILE)
         if _write(p, pam.pam_irods(full), 0o644):
             changed.append(p)
+    if "public" in components:
+        from . import public
+        moai_group = "yoda-moai" if _owner("yoda-moai")[0] >= 0 else None
+        for p, content in public.files(full).items():
+            # settings.ini may hold the moai database password: readable by yoda-moai only.
+            secret = p.endswith("settings.ini") and full["public"]["oai_database"] == "postgresql"
+            mode = 0o640 if secret and moai_group else (0o600 if secret else 0o644)
+            if _write(p, content, mode, moai_group if secret else None):
+                changed.append(p)
+        if os.path.isdir(public.LANDING_ROOT) and os.access(public.LANDING_ROOT, os.W_OK):
+            changed += public.landing_assets(full, dry_run=dry_run)
     if "portal" in components:
         p = os.path.join(paths.GENERATED, "portal", "flask.cfg")
         if _write(p, flask_cfg(full, version), 0o644):

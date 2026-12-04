@@ -144,6 +144,11 @@ SCHEMA: Dict[str, Dict[str, tuple]] = {
         "oai_repository_name": (str, "Yoda"),
         "oai_admin_email": (str, ""),
         "oai_database": (str, "sqlite"),    # sqlite | postgresql
+        # With oai_database: postgresql. The password is the secret moai_db_password.
+        "oai_database_host": (str, "localhost"),
+        "oai_database_port": (int, 5432),
+        "oai_database_name": (str, "moai"),
+        "oai_database_user": (str, "moai"),
         "inbox_authorized_keys": (list, []),   # public keys of the providers that publish here
     },
     # Escape hatch: any rules_uu.cfg key, validated against the installed ruleset.
@@ -272,7 +277,7 @@ def _typecheck(path: str, value: Any, typ: type) -> Optional[str]:
 # Keys that hold secrets must never appear in yoda.yml.
 SECRET_KEYS = {"smtp_password", "datacite_password", "eus_api_secret", "sram_api_key",
                "token_database_password", "flask_secret_key", "oidc_client_secret",
-               "sram_oidc_client_secret", "client_secret", "password"}
+               "sram_oidc_client_secret", "client_secret", "password", "moai_db_password"}
 
 
 def ruleset_options(ruleset_root: str) -> Dict[str, Any]:

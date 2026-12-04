@@ -36,6 +36,7 @@ KNOWN = {
     "sram_oidc_client_secret": ("SRAM OIDC client secret", False),
     "publication_ssh_key": ("SSH key the provider publishes to inbox@publication.public_host with", "ssh"),
     "public_inbox_host_key": ("SSH host key of the yoda-public inbox (container)", "ssh"),
+    "moai_db_password": ("Password of the moai database (public.oai_database: postgresql)", False),
 }
 
 
@@ -85,6 +86,7 @@ READERS = {
     "token_database_password": "irods",      # zone upgrade and jobs, as the iRODS service account
     "flask_secret_key": "yoda-portal",
     "oidc_client_secret": "yoda-portal",
+    "moai_db_password": "yoda-moai",          # rendered into settings.ini, which yoda-moai reads
 }
 DIR_MODE = 0o711   # services traverse the directory to their own secret only
 

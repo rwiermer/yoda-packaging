@@ -159,15 +159,70 @@ rm /etc/yoda/yoda.d/30-oidc.yml
 echo "== jobs"
 yoda-admin jobs list | grep -q "copy-to-vault" && pass "job catalogue ($(yoda-admin jobs list | grep -c ' on$') enabled)"
 
+echo "== yoda-public: the SSH inbox, landing pages and moai (OAI-PMH)"
+if [ "$TARGET" = noble ]; then
+  apt-get install -y -qq /dist/yoda-public_*.deb >/tmp/public.log 2>&1 || { tail -20 /tmp/public.log; fail "install yoda-public"; }
+else
+  dnf -q -y install /dist/yoda-public-*.rpm >/tmp/public.log 2>&1 || { tail -20 /tmp/public.log; fail "install yoda-public"; }
+fi
+ssh-keygen -q -t ed25519 -N '' -C provider -f /tmp/provider
+cat > /etc/yoda/yoda.d/40-public.yml <<YML
+urls: {public: public.example.org}
+public:
+  inbox_authorized_keys: ["$(cat /tmp/provider.pub)"]
+YML
+yoda-admin config render --component public >/dev/null
+grep -q 'restrict,command="/usr/lib/yoda/public/yoda-inbox-shell" ssh-ed25519' /etc/yoda/generated/public/inbox_authorized_keys \
+  && grep -q "Match User inbox" /etc/ssh/sshd_config.d/50-yoda-inbox.conf && pass "inbox keys and sshd drop-in rendered"
+[ -f /var/www/landingpages/static/css/landingpage.css ] && [ -f /var/www/landingpages/index.html ] \
+  && pass "landing page theme and assets in /var/www/landingpages"
+ssh-keygen -A >/dev/null; mkdir -p /run/sshd; /usr/sbin/sshd -t && /usr/sbin/sshd || fail "sshd with the inbox drop-in"
+ssh_() { ssh -i /tmp/provider -o StrictHostKeyChecking=no -o BatchMode=yes inbox@localhost "$@"; }
+scp_() { scp -q -i /tmp/provider -o StrictHostKeyChecking=no -o BatchMode=yes "$@"; }
+# What tools/securecopy.sh runs, for a landing page and for metadata.
+echo '<html>landing page</html>' > /tmp/page.html
+python3 - > /tmp/meta.json <<'PY'
+import json
+print(json.dumps({"System": {"Persistent_Identifier_Datapackage": {"Identifier_Scheme": "DOI", "Identifier": "10.0000/TEST-PKG"}},
+                  "Title": "Package test", "Creator": [{"Name": {"Given_Name": "A", "Family_Name": "B"}}]}))
+PY
+ssh_ mkdir -p /var/www/landingpages/yoda/TEST && scp_ /tmp/page.html inbox@localhost:/var/www/landingpages/yoda/TEST/PKG.html \
+  && ssh_ chmod go+r /var/www/landingpages/yoda/TEST/PKG.html || fail "securecopy steps for a landing page"
+ssh_ mkdir -p /var/www/moai/metadata/yoda/TEST && scp_ /tmp/meta.json inbox@localhost:/var/www/moai/metadata/yoda/TEST/PKG.json \
+  || fail "securecopy steps for metadata"
+scp_ -O /tmp/page.html inbox@localhost:/var/www/landingpages/yoda/TEST/LEGACY.html || fail "legacy scp protocol"
+pass "inbox accepts mkdir -p, scp (SFTP and legacy) and chmod go+r under its two roots"
+for bad in "cat /etc/passwd" "mkdir -p /tmp/x" "mkdir -p /var/www/landingpages/../x" "chmod 777 /var/www/landingpages"; do
+  if ssh_ "$bad" 2>/dev/null; then fail "inbox allowed: $bad"; fi
+done
+if ln -s /etc /var/www/landingpages/escape && ssh_ mkdir -p /var/www/landingpages/escape/x 2>/dev/null; then fail "inbox followed a symlink out"; fi
+rm -f /var/www/landingpages/escape
+pass "inbox refuses other commands, paths outside its roots, '..' and symlinks out"
+su yoda-moai -s /bin/sh -c "yoda-admin public harvest" >/dev/null || fail "update_moai"
+(su yoda-moai -s /bin/sh -c "YODA_PUBLIC_RUN_DIR=/tmp/yoda-public exec yoda-admin public run" >/tmp/moai.log 2>&1 &)
+for i in $(seq 1 30); do curl -sf -o /dev/null http://127.0.0.1:8083/ && break; sleep 1; done
+oai() { curl -sf -H "Host: public.example.org" -H "X-Forwarded-Proto: https" "http://127.0.0.1:8083/oai/oai?$1"; }
+curl -sf http://127.0.0.1:8083/yoda/TEST/PKG.html | grep -q "landing page" && pass "landing page served" \
+  || { tail -20 /tmp/moai.log; fail "landing page"; }
+oai "verb=Identify" | grep -q "<repositoryName>Yoda</repositoryName>" && pass "OAI-PMH Identify" || { tail -20 /tmp/moai.log; fail "Identify"; }
+oai "verb=ListIdentifiers&metadataPrefix=oai_dc" | grep -q "oai:10.0000/TEST-PKG" && pass "OAI-PMH lists the harvested record" \
+  || { oai "verb=ListIdentifiers&metadataPrefix=oai_dc"; tail -20 /tmp/moai.log; fail "ListIdentifiers"; }
+# Stop moai and sshd (no pkill on a minimal EL9).
+for p in /proc/[0-9]*; do
+  if tr '\0' ' ' < "$p/cmdline" 2>/dev/null | grep -q -e '^/usr/sbin/sshd' -e 'httpd.conf'; then kill "${p#/proc/}" 2>/dev/null || true; fi
+done
+rm /etc/yoda/yoda.d/40-public.yml
+
 echo "== reinstall is idempotent, remove keeps configuration and secrets"
 if [ "$TARGET" = noble ]; then
   apt-get install -y -qq --reinstall /dist/yoda-admin_*.deb /dist/yoda-ruleset_*.deb /dist/yoda-portal_*.deb >/dev/null 2>&1
-  apt-get remove -y -qq yoda-pam yoda-davrods yoda-portal yoda-ruleset yoda-admin >/dev/null 2>&1
+  apt-get remove -y -qq yoda-public yoda-pam yoda-davrods yoda-portal yoda-ruleset yoda-admin >/dev/null 2>&1
 else
   dnf -q -y reinstall /dist/yoda-admin-*.rpm /dist/yoda-ruleset-*.rpm /dist/yoda-portal-*.rpm >/dev/null 2>&1
-  dnf -q -y remove yoda-pam yoda-davrods yoda-portal yoda-ruleset yoda-admin >/dev/null 2>&1
+  dnf -q -y remove yoda-public yoda-pam yoda-davrods yoda-portal yoda-ruleset yoda-admin >/dev/null 2>&1
 fi
 [ ! -e /etc/pam.d/irods ] || fail "yoda-pam left /etc/pam.d/irods behind"
+[ ! -e /etc/ssh/sshd_config.d/50-yoda-inbox.conf ] || fail "yoda-public left its sshd drop-in behind"
 [ -f /etc/yoda/yoda.d/10-site.yml ] && [ -f /etc/yoda/secrets/flask_secret_key ] && [ ! -e /usr/share/yoda/portal/app.py ] \
   && pass "removed code, kept /etc/yoda configuration and secrets"
 echo "ALL PASSED ($TARGET)"
