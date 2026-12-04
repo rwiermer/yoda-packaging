@@ -1,5 +1,9 @@
 """A small in-memory iRODS that answers the iCommands zone.py uses, so migrations and
 sync steps can be tested for order, idempotency and locking without a server."""
+import base64
+import hashlib
+import os
+import re
 import subprocess
 
 REAL_RUN = subprocess.run  # captured before any test patches it
@@ -15,6 +19,9 @@ class FakeIrods:
         self.users = {"rods"}
         self.grid = {}
         self.sq = {"listQueryByAliasLike", "ilsLACollections", "keepThisOne"}
+        self.objs = {}          # data object path -> [checksum of each replica]
+        self.queries = 0        # iquest calls
+        self.iquest_fails = False
         self.log = []           # every mutating command
 
     def __call__(self, args, stdout=None, stderr=None, text=None, **kw):
@@ -77,10 +84,20 @@ class FakeIrods:
                 self._mkdir(f"/{self.zone}/yoda/revisions")
             self.log.append(args)
         elif cmd in ("python3",) and rest[0].endswith("update-schema.py"):
-            dst = rest[-1]
-            out = "" if (dst, "schema") in self.avus else "Changed schema"
-            self.avus[(dst, "schema")] = "1"
+            src, dst = rest[-2], rest[-1]
+            self._mkdir(dst)
+            changed = False
+            for name in ("metadata.json", "uischema.json"):
+                with open(os.path.join(src, name), "rb") as fh:
+                    want = "sha2:" + base64.b64encode(hashlib.sha256(fh.read()).digest()).decode()
+                if self.objs.get(f"{dst}/{name}") != [want]:
+                    self.objs[f"{dst}/{name}"] = [want]
+                    changed = True
+            out = "Changed" if changed else ""
             self.log.append(args)
+        elif cmd == "iquest":
+            self.queries += 1
+            rc, out = self._iquest(rest[-1])
         elif cmd == "iput":
             name = rest[-2].rstrip("/").rsplit("/", 1)[-1]
             self._mkdir(f"{rest[-1]}/{name}")
@@ -90,6 +107,24 @@ class FakeIrods:
         else:
             raise AssertionError(f"unexpected command {args}")
         return subprocess.CompletedProcess(args, rc, out, "" if rc == 0 else "not found")
+
+    def _iquest(self, q):
+        """The three queries of zone.SchemaState: collections, data objects, one collection AVU."""
+        if self.iquest_fails:
+            return 4, ""
+        m = re.search(r"COLL_NAME like '([^']*)%'", q)
+        prefix = m.group(1)
+        if q.startswith("SELECT COLL_NAME WHERE"):
+            rows = [[c] for c in sorted(self.colls) if c.startswith(prefix)]
+        elif "DATA_CHECKSUM" in q:
+            rows = [[p.rsplit("/", 1)[0], p.rsplit("/", 1)[1], chk]
+                    for p, chks in sorted(self.objs.items()) if p.startswith(prefix) for chk in chks]
+        else:
+            attr = re.search(r"META_COLL_ATTR_NAME = '([^']*)'", q).group(1)
+            rows = [[c, v] for (c, a), v in sorted(self.avus.items()) if a == attr and c.startswith(prefix)]
+        if not rows:
+            return 1, "CAT_NO_ROWS_FOUND: Nothing was found matching your query"
+        return 0, "\n".join("\t".join(r) for r in rows) + "\n"
 
     def _mkdir(self, coll):
         parts = coll.strip("/").split("/")

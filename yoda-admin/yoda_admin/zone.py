@@ -11,6 +11,8 @@ Every step is idempotent: running `zone upgrade` twice changes nothing the secon
 """
 from __future__ import annotations
 
+import base64
+import hashlib
 import os
 import socket
 import subprocess
@@ -166,26 +168,93 @@ def shipped_schemas(c: Ctx) -> List[str]:
     return sorted(n for n in os.listdir(d) if os.path.isdir(os.path.join(d, n))) if os.path.isdir(d) else []
 
 
+SCHEMA_FILES = ("metadata.json", "uischema.json")   # what tools/update-schema.py syncs
+SELECTABLE_ATTR = "org_schema_user_selectable"
+
+
+def iquest_rows(c: Ctx, select: str, ncols: int) -> Optional[List[List[str]]]:
+    """Rows of a general query, or None when the query failed (the caller then checks one by one)."""
+    fmt = "\t".join(["%s"] * ncols)
+    rc, out, err = c.run(["iquest", "--no-page", fmt, select], check=False, write=False)
+    if "CAT_NO_ROWS_FOUND" in out + err:
+        return []
+    if rc != 0:
+        return None
+    rows = [line.split("\t") for line in out.splitlines() if line.strip()]
+    return rows if all(len(r) == ncols for r in rows) else None
+
+
+def _local_checksums(path: str) -> Tuple[str, str]:
+    """The iRODS sha2 and md5 checksum forms of a local file."""
+    sha, md5 = hashlib.sha256(), hashlib.md5()
+    with open(path, "rb") as fh:
+        for chunk in iter(lambda: fh.read(1 << 16), b""):
+            sha.update(chunk)
+            md5.update(chunk)
+    return "sha2:" + base64.b64encode(sha.digest()).decode("ascii"), md5.hexdigest()
+
+
+class SchemaState:
+    """What is in /<zone>/yoda/schemas, read with three queries instead of ~10 iCommands per schema.
+
+    Every connection costs an iRODS agent (about 0.4 s), so on a converged zone the per-schema
+    checks of tools/update-schema.py dominated `zone upgrade`. When a query fails, `known` is
+    False and every schema goes the slow way, which is always correct."""
+
+    def __init__(self, c: Ctx):
+        base = f"{c.yoda}/schemas"
+        like = f"COLL_NAME like '{base}/%'"
+        colls = iquest_rows(c, f"SELECT COLL_NAME WHERE {like}", 1)
+        objs = iquest_rows(c, f"SELECT COLL_NAME, DATA_NAME, DATA_CHECKSUM WHERE {like}", 3)
+        avus = iquest_rows(c, f"SELECT COLL_NAME, META_COLL_ATTR_VALUE WHERE {like} "
+                              f"AND META_COLL_ATTR_NAME = '{SELECTABLE_ATTR}'", 2)
+        self.known = None not in (colls, objs, avus)
+        self.colls = {r[0] for r in colls or []}
+        self.checksums: Dict[str, set] = {}   # every replica's checksum, per data object
+        for coll, name, chk in objs or []:
+            self.checksums.setdefault(f"{coll}/{name}", set()).add(chk.strip())
+        self.selectable: Dict[str, str] = {}
+        for coll, value in avus or []:
+            self.selectable[coll] = value
+
+    def in_sync(self, src: str, dst: str) -> bool:
+        """Every file update-schema.py would sync exists in iRODS, with this content on all replicas."""
+        if not self.known or dst not in self.colls:
+            return False
+        for name in SCHEMA_FILES:
+            local = os.path.join(src, name)
+            have = self.checksums.get(f"{dst}/{name}")
+            if not os.path.isfile(local) or not have:
+                return False
+            if not have <= set(_local_checksums(local)):
+                return False
+        return True
+
+
+def _sync_schema(c: Ctx, st: SchemaState, tool: str, src: str, dst: str, what: str, selectable: str) -> None:
+    if not st.in_sync(src, dst):
+        c.mkcoll(dst)
+        _rc, out, _ = c.run(["python3", tool, "--default-resource", c.resc, src, dst])
+        if "Changed" in out or (c.dry_run and st.known):   # a dry run cannot ask the tool
+            c.changed.append(what)
+    if st.known and st.selectable.get(dst) == selectable:
+        return
+    c.avu_set(dst, SELECTABLE_ATTR, selectable)
+
+
 def s_schemas(c: Ctx) -> None:
     wanted = c.full["content"]["schemas"] or {n: {"active": True} for n in shipped_schemas(c)}
     tool = os.path.join(c.ruleset, "tools", "update-schema.py")
+    st = SchemaState(c)
     for name, opts in sorted(wanted.items()):
         src = os.path.join(c.ruleset, "schemas", name)
         if not os.path.isdir(src):
             raise ZoneError(f"content.schemas.{name}: not shipped by the installed ruleset")
-        dst = f"{c.yoda}/schemas/{name}"
-        c.mkcoll(dst)
-        _rc, out, _ = c.run(["python3", tool, "--default-resource", c.resc, src, dst])
-        if "Changed" in out:
-            c.changed.append(f"schema {name}")
-        c.avu_set(dst, "org_schema_user_selectable", "True" if (opts or {}).get("active", True) else "False")
+        _sync_schema(c, st, tool, src, f"{c.yoda}/schemas/{name}", f"schema {name}",
+                     "True" if (opts or {}).get("active", True) else "False")
     default = c.full["content"]["default_schema"]
-    c.mkcoll(f"{c.yoda}/schemas/default")
-    _rc, out, _ = c.run(["python3", tool, "--default-resource", c.resc,
-                         os.path.join(c.ruleset, "schemas", default), f"{c.yoda}/schemas/default"])
-    if "Changed" in out:
-        c.changed.append("default schema")
-    c.avu_set(f"{c.yoda}/schemas/default", "org_schema_user_selectable", "True")
+    _sync_schema(c, st, tool, os.path.join(c.ruleset, "schemas", default), f"{c.yoda}/schemas/default",
+                 "default schema", "True")
 
 
 def s_put_once(c: Ctx, name: str, owner_group: Optional[str] = None) -> None:
