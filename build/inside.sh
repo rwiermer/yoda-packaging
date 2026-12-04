@@ -42,7 +42,9 @@ echo "$VER" > "$ST/admin/VERSION"
 echo "== yoda-ruleset $YODA_RULESET_REF (Python $($PY_RULESET -V))"
 R="$ST/ruleset/usr/share/yoda/ruleset"
 mkdir -p "$R"
-rsync -a --exclude .git --exclude .github --exclude tests --exclude unit-tests "$S/yoda-ruleset/" "$R/"
+# The /-anchored excludes are what a development tree (./yoda dev) adds; a pinned checkout has none.
+rsync -a --exclude .git --exclude .github --exclude tests --exclude unit-tests --exclude __pycache__ \
+  --exclude /rules-uu.re --exclude /rules_uu.cfg --exclude /VERSION "$S/yoda-ruleset/" "$R/"
 make -s -C "$R" rules-uu.re
 echo "$VER" > "$R/VERSION"
 $PY_RULESET -m venv /tmp/pipvenv-ruleset
@@ -84,7 +86,8 @@ echo "$VER" > "$ST/pam/usr/share/yoda/pam/VERSION"
 echo "== yoda-portal $YODA_PORTAL_REF (Python $($PY_PORTAL -V))"
 W="$ST/portal/usr/share/yoda/portal"
 mkdir -p "$W"
-rsync -a --exclude .git --exclude .github --exclude unit-tests "$S/yoda-portal/" "$W/"
+rsync -a --exclude .git --exclude .github --exclude unit-tests --exclude __pycache__ --exclude node_modules \
+  --exclude /flask.cfg --exclude /VERSION "$S/yoda-portal/" "$W/"
 echo "$VER" > "$W/VERSION"
 # The virtualenv is built at its final path so its scripts and paths are correct when installed.
 $PY_PORTAL -m venv /usr/lib/yoda/portal/venv

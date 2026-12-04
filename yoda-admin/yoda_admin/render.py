@@ -119,6 +119,8 @@ def flask_cfg(full: Dict[str, Any], version: str) -> str:
            f"SRAM_ENABLED = {r(f['sram'])}",
            f"CACHING_ENABLED = {r(f['portal_caching'])}",
            f"LOG_API_CALL_DURATION = {r(po['log_api_call_duration'])}",
+           # Edited templates show up without a restart in development.
+           f"TEMPLATES_AUTO_RELOAD = {r(full['environment'] == 'development')}",
            "",
            "SESSION_TYPE = 'filesystem'",
            "SESSION_COOKIE_NAME = '__Host-session'",

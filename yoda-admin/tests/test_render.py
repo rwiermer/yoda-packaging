@@ -199,3 +199,8 @@ def test_irods_component_owns_catalog_connection_and_tls(root):
 
 def test_irods_component_needs_the_service_account(root):
     assert render.render_all({"zone": {"service_account": "no-such-user-xyz"}}, ["irods"], "1") == []
+
+
+def test_flask_cfg_reloads_templates_only_in_development(root):
+    assert flask_namespace(cfgmod.with_defaults({"environment": "development"}))["TEMPLATES_AUTO_RELOAD"] is True
+    assert flask_namespace(cfgmod.with_defaults({}))["TEMPLATES_AUTO_RELOAD"] is False
