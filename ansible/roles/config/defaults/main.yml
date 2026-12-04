@@ -1,11 +1,21 @@
+# Install updates of the Yoda packages within yoda_channel on every run, in one transaction
+# (they require each other's exact release), then restart what runs them. With false, runs
+# only enforce the configuration and install what is missing.
+yoda_update: true
+yoda_packages: [yoda-admin, yoda-ruleset, yoda-pam, yoda-portal, yoda-davrods, davrods]
 # /etc/yoda/yoda.yml as a dict (see `yoda-admin config show` for every key and default).
 yoda_config: {}
 # Drop-ins in /etc/yoda/yoda.d: file name (without .yml) -> dict. They override yoda.yml.
 yoda_config_dropins: {}
 # Secrets: name -> value (keep them in Ansible Vault). Missing ones are generated on the host.
 yoda_secrets: {}
-# Secrets the iRODS service account reads (zone upgrade, jobs): mode 0640, group irods.
-yoda_service_secrets: [token_database_password]
+# Secrets a service reads itself, and its group (mode 0640); every other secret is root-only 0600.
+yoda_secret_groups:
+  token_database_password: irods      # zone upgrade and jobs, as the iRODS service account
+  flask_secret_key: yoda-portal
+  oidc_client_secret: yoda-portal
 # TLS files for /etc/yoda/tls: name -> PEM content. The provider needs provider.crt (chain),
 # provider.key and dhparams.pem; every component needs the CA of the provider (ca.crt).
 yoda_tls: {}
+# First line of the drop-ins this role writes; it marks them as managed (see "Obsolete drop-ins").
+_dropin_header: "# Managed by Ansible (yoda.deploy.config): edit the inventory, not this file.\n"

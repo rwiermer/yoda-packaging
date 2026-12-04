@@ -165,6 +165,8 @@ def main(argv: List[str] = None) -> int:
     r = cs.add_parser("render")
     r.add_argument("--component", action="append", choices=["ruleset", "portal", "davrods", "pam"],
                    help="default: the installed components")
+    r.add_argument("--check", action="store_true",
+                   help="write nothing; list the files that differ from the configuration (drift)")
     cs.add_parser("show", help="effective configuration with defaults (no secrets)")
     ia = cs.add_parser("import-ansible", help="convert an Ansible group_vars file to yoda.yml")
     ia.add_argument("file")
@@ -220,8 +222,9 @@ def main(argv: List[str] = None) -> int:
             print(yaml.safe_dump(cfgmod.with_defaults(raw), sort_keys=False), end="")
             return 0
         comps = a.component or installed_components()
-        changed = render.render_all(raw, comps, release_version())
-        print(f"rendered {', '.join(comps) or 'nothing'}; changed: {', '.join(changed) or 'none'}")
+        changed = render.render_all(raw, comps, release_version(), dry_run=a.check)
+        verb = "checked" if a.check else "rendered"
+        print(f"{verb} {', '.join(comps) or 'nothing'}; changed: {', '.join(changed) or 'none'}")
         return 0
 
     if a.cmd == "secrets":

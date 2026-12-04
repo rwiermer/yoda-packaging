@@ -100,5 +100,15 @@ cd "$P/nfpm"
 for c in yoda-admin yoda-ruleset yoda-portal yoda-davrods yoda-pam; do
   nfpm pkg --packager "$PKG" --config "$c.yaml" --target /build/out/ >/dev/null
 done
+# Tests only (YODA_NEXT_RELEASE=1): the same code once more as the next package release, in
+# out/next/, so the update path (an older release installed, then this one) can be tested.
+if [ -n "${YODA_NEXT_RELEASE:-}" ]; then
+  NEXT="$YODA_VERSION-$((YODA_PKG_RELEASE + 1))"
+  grep -rlx --include VERSION -F "$VER" "$ST" | while read -r f; do echo "$NEXT" > "$f"; done
+  mkdir -p /build/out/next
+  for c in yoda-admin yoda-ruleset yoda-portal yoda-davrods yoda-pam; do
+    YODA_PKG_RELEASE=$((YODA_PKG_RELEASE + 1)) nfpm pkg --packager "$PKG" --config "$c.yaml" --target /build/out/next/ >/dev/null
+  done
+fi
 chown -R "${HOST_UID:-0}" /build/out
 ls -l /build/out

@@ -12,6 +12,7 @@ from __future__ import annotations
 import grp
 import os
 import pwd
+import stat
 import tempfile
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -204,25 +205,40 @@ def _owner(user: Optional[str]) -> Tuple[int, int]:
         return -1, -1
 
 
-def _write(path: str, content: str, mode: int, group_user: Optional[str] = None) -> bool:
-    """Atomic write; returns True when the content changed."""
-    os.makedirs(os.path.dirname(path), exist_ok=True)
+def _write_file(path: str, content: str, mode: int, group_user: Optional[str] = None,
+                dry_run: bool = False) -> bool:
+    """Atomic write; returns True when the content, mode or group was (or, with dry_run, would
+    be) changed. With dry_run nothing is written."""
+    gid = -1
+    if group_user and os.geteuid() == 0:
+        _uid, gid = _owner(group_user)
     try:
+        st = os.stat(path)
         with open(path) as fh:
-            if fh.read() == content:
-                if os.stat(path).st_uid == os.geteuid():
-                    os.chmod(path, mode)
-                return False
+            same = fh.read() == content
     except FileNotFoundError:
-        pass
+        st, same = None, False
+    if same and st is not None:
+        mine = st.st_uid == os.geteuid() or os.geteuid() == 0
+        wrong_mode = mine and stat.S_IMODE(st.st_mode) != mode
+        wrong_group = gid >= 0 and st.st_gid != gid
+        if not (wrong_mode or wrong_group):
+            return False
+        if not dry_run:
+            if wrong_mode:
+                os.chmod(path, mode)
+            if wrong_group:
+                os.chown(path, 0, gid)
+        return True
+    if dry_run:
+        return True
+    os.makedirs(os.path.dirname(path), exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".tmp-")
     with os.fdopen(fd, "w") as fh:
         fh.write(content)
     os.chmod(tmp, mode)
-    if group_user and os.geteuid() == 0:
-        _uid, gid = _owner(group_user)
-        if gid >= 0:
-            os.chown(tmp, 0, gid)
+    if gid >= 0:
+        os.chown(tmp, 0, gid)
     os.replace(tmp, path)
     return True
 
@@ -251,10 +267,16 @@ def link_themes(dest: str) -> List[str]:
     return sorted(found)
 
 
-def render_all(raw: Dict[str, Any], components: List[str], version: str) -> List[str]:
-    """Render for the installed components ('ruleset', 'portal', 'davrods', 'pam'). Returns changed files."""
+def render_all(raw: Dict[str, Any], components: List[str], version: str,
+               dry_run: bool = False) -> List[str]:
+    """Render for the installed components ('ruleset', 'portal', 'davrods', 'pam'). Returns the
+    changed files; with dry_run, the files that differ from the configuration (drift), unchanged."""
     full = cfgmod.with_defaults(raw)
     changed = []
+
+    def _write(path: str, content: str, mode: int, group_user: Optional[str] = None) -> bool:
+        return _write_file(path, content, mode, group_user, dry_run=dry_run)
+
     if "ruleset" in components:
         p = os.path.join(paths.GENERATED, "ruleset", "rules_uu.cfg")
         # Contains secrets: readable by root and the iRODS service account only.
@@ -287,5 +309,6 @@ def render_all(raw: Dict[str, Any], components: List[str], version: str) -> List
         p = os.path.join(paths.GENERATED, "portal", "flask.cfg")
         if _write(p, flask_cfg(full, version), 0o644):
             changed.append(p)
-        link_themes(os.path.join(paths.PORTAL_VAR, "themes"))
+        if not dry_run:
+            link_themes(os.path.join(paths.PORTAL_VAR, "themes"))
     return changed

@@ -30,7 +30,8 @@
     path: "/etc/yoda/secrets/{{ item }}"
     group: irods
     mode: "0640"
-  loop: "{{ yoda_service_secrets | default(['token_database_password']) }}"
+  loop: "{{ (yoda_secret_groups | default({'token_database_password': 'irods'})) | dict2items
+            | selectattr('value', 'eq', 'irods') | map(attribute='key') | list }}"
 
 - name: iRODS server, client and plugins (pinned)
   ansible.builtin.package:
@@ -57,6 +58,7 @@
       - unixODBC
       - postgresql-odbc
       - postgresql
+  notify: restart irods     # a changed yoda_irods_version upgrades the server
 
 - name: Download the Yoda microservices
   ansible.builtin.get_url:
@@ -74,6 +76,7 @@
   loop: "{{ yoda_microservices }}"
   loop_control: {label: "{{ item.name }}"}
   when: _deb
+  notify: restart irods
 
 - name: Install the Yoda microservices (EL)
   ansible.builtin.dnf:
@@ -83,10 +86,18 @@
   loop: "{{ yoda_microservices }}"
   loop_control: {label: "{{ item.name }}"}
   when: not _deb
+  notify: restart irods
+
+- name: Is the PostgreSQL ODBC driver registered?
+  ansible.builtin.command: odbcinst -q -d -n PostgreSQL
+  check_mode: false
+  register: _odbc_q
+  failed_when: false
+  changed_when: ansible_check_mode and _odbc_q.rc != 0
 
 - name: PostgreSQL ODBC driver registered for iRODS
+  when: _odbc_q.rc != 0
   ansible.builtin.shell: |
-    odbcinst -q -d -n PostgreSQL >/dev/null 2>&1 && exit 0
     for d in /usr/lib/x86_64-linux-gnu/odbc/psqlodbcw.so /usr/lib64/psqlodbcw.so; do [ -f "$d" ] && break; done
     printf '[PostgreSQL]\nDescription=PostgreSQL\nDriver=%s\n' "$d" | odbcinst -i -d -r >/dev/null
     echo changed
@@ -97,7 +108,7 @@
 - name: Yoda ruleset and PAM stack
   ansible.builtin.package:
     name: [yoda-ruleset, yoda-pam]
-    state: latest      # within the configured channel: patch releases only
+    state: present     # updates: yoda.deploy.config
   register: _ruleset_pkg
   notify: [restart irods, restart yoda-jobs]
 
@@ -144,10 +155,48 @@
     - name: Remove the setup input (holds secrets)
       ansible.builtin.file: {path: /etc/irods/setup_provider.json, state: absent}
 
-- name: Hook the ruleset into iRODS
-  ansible.builtin.command: /usr/sbin/yoda-ruleset-enable
+# setup_irods.py wrote the catalog password into server_config.json once; after a rotation of
+# the icat_db_password secret (the database role sets it on the role) the server needs the new
+# one. Read from the secret file by the script itself: never on a command line or in a log.
+- name: Catalog password in server_config.json matches the secret
+  ansible.builtin.command:
+    argv: [/usr/bin/python3, -c, "{{ _sync_db_password }}", "{{ 'check' if ansible_check_mode else 'apply' }}"]
+  vars:
+    _sync_db_password: |
+      import json, os, sys
+      cfg = "/etc/irods/server_config.json"
+      with open("/etc/yoda/secrets/icat_db_password") as fh:
+          pw = fh.read().strip()
+      with open(cfg) as fh:
+          c = json.load(fh)
+      db = c["plugin_configuration"]["database"]
+      # iRODS 5: {"technology": "postgres", "password": ...}; iRODS 4.3: {"postgres": {"db_password": ...}}
+      slots = [(db, "password")] if "password" in db else \
+              [(v, "db_password") for v in db.values() if isinstance(v, dict) and "db_password" in v]
+      if not slots:
+          sys.exit("no catalog password in " + cfg)
+      if any(d[k] != pw for d, k in slots):
+          print("changed")
+          if sys.argv[1] == "apply":
+              for d, k in slots:
+                  d[k] = pw
+              st = os.stat(cfg)
+              tmp = cfg + ".tmp"
+              fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, st.st_mode & 0o777)
+              with os.fdopen(fd, "w") as fh:
+                  json.dump(c, fh, indent=4)
+              os.chown(tmp, st.st_uid, st.st_gid)
+              os.replace(tmp, cfg)
+  check_mode: false
+  register: _db_pw
+  changed_when: "'changed' in _db_pw.stdout"
+  notify: restart irods
+
+- name: Ruleset hooked into iRODS (links, rule bases, exec scripts)
+  ansible.builtin.command: /usr/sbin/yoda-ruleset-enable{{ ' --check' if ansible_check_mode else '' }}
+  check_mode: false
   register: _enable
-  changed_when: "'moved' in _enable.stdout or 'registered' in _enable.stdout"
+  changed_when: "'changed:' in _enable.stdout"
   notify: restart irods
 
 - name: iRODS service unit
@@ -161,6 +210,7 @@
   ansible.builtin.meta: flush_handlers
 
 - name: iRODS answers the service account
+  when: not ansible_check_mode    # a check does not start a stopped server
   ansible.builtin.command: runuser -u irods -- ils /{{ _zone_name }}
   args: {chdir: /}
   vars: {_zone_name: "{{ (yoda_config.zone | default({})).name | default('tempZone') }}"}
@@ -170,11 +220,16 @@
   until: _ils.rc == 0
   changed_when: false
 
+# In check mode a dry run: pending migrations and content out of sync count as changes (and so
+# does a server that does not answer).
 - name: Zone at the packaged version (migrations and content sync; idempotent)
-  ansible.builtin.command: runuser -u irods -- yoda-admin zone upgrade --wait 120
+  ansible.builtin.command: >-
+    runuser -u irods -- yoda-admin zone upgrade {{ '--dry-run' if ansible_check_mode else '--wait 120' }}
   args: {chdir: /}
+  check_mode: false
   register: _zone
-  changed_when: "'changes: 0' not in _zone.stdout"
+  changed_when: "_zone.rc != 0 or 'changes: 0' not in _zone.stdout"
+  failed_when: _zone.rc != 0 and not ansible_check_mode
   when: yoda_zone_upgrade
 
 - name: Scheduled jobs

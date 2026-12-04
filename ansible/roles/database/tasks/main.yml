@@ -38,34 +38,61 @@
 
 # Commands run as postgres through runuser, not become: sudo's PAM account check can fail on
 # minimal hosts and containers, and runuser (root only) has none.
-- name: Catalog role and database
+# The probe is read-only and runs in check mode too, so a drift check reports what is off.
+- name: Catalog state (role, password, database, setting)
   ansible.builtin.shell: |
-    set -e
     pg() { runuser -u postgres -- "$@"; }
-    pg psql -v ON_ERROR_STOP=1 -v pw="$YODA_ICAT_PW" -q <<'SQL'
-    DO $$ BEGIN
-      IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '{{ yoda_db_user }}') THEN
-        CREATE ROLE "{{ yoda_db_user }}" LOGIN;
-      END IF;
-    END $$;
-    ALTER ROLE "{{ yoda_db_user }}" PASSWORD :'pw';
-    SQL
-    if ! pg psql -tAc "SELECT 1 FROM pg_database WHERE datname = '{{ yoda_db_name }}'" | grep -q 1; then
-      pg createdb -O "{{ yoda_db_user }}" "{{ yoda_db_name }}"; echo changed
-    fi
+    q() { pg psql -d postgres -tAc "$1"; }
+    [ "$(q "SELECT 1 FROM pg_roles WHERE rolname = '{{ yoda_db_user }}'")" = 1 ] || echo role
+    PGPASSWORD="$YODA_ICAT_PW" PGCONNECT_TIMEOUT=5 psql -h 127.0.0.1 -p {{ yoda_db_port | default(5432) }} \
+      -U "{{ yoda_db_user }}" -d postgres -tAc 'SELECT 1' >/dev/null 2>&1 || echo password
+    [ "$(q "SELECT 1 FROM pg_database WHERE datname = '{{ yoda_db_name }}'")" = 1 ] || echo database
+    [ "$(q "SELECT 1 FROM pg_db_role_setting s JOIN pg_database d ON d.oid = s.setdatabase
+         WHERE d.datname = '{{ yoda_db_name }}' AND 'standard_conforming_strings=off' = ANY(s.setconfig)")" = 1 ] \
+      || echo setting
   args: {executable: /bin/bash, chdir: /}
   environment:
     YODA_ICAT_PW: "{{ (_icat_secret.content | b64decode).strip() }}"
-  register: _db
-  changed_when: "'changed' in _db.stdout"
+  check_mode: false
+  register: _catalog
+  changed_when: ansible_check_mode and _catalog.stdout_lines | length > 0
+  no_log: true      # its environment holds the password
+
+- name: What is off in the catalog
+  ansible.builtin.debug: {var: _catalog.stdout_lines}
+  when: _catalog.stdout_lines | length > 0
+
+# The password goes to psql on stdin (a here-document), never on a command line, where other
+# local users could read it.
+- name: Catalog role and its password (from the secret)
+  ansible.builtin.shell: |
+    set -e
+    q="'"; pw="${YODA_ICAT_PW//$q/$q$q}"    # SQL string literal
+    runuser -u postgres -- psql -d postgres -v ON_ERROR_STOP=1 -q <<SQL
+    DO \$\$ BEGIN
+      IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '{{ yoda_db_user }}') THEN
+        CREATE ROLE "{{ yoda_db_user }}" LOGIN;
+      END IF;
+    END \$\$;
+    ALTER ROLE "{{ yoda_db_user }}" PASSWORD '$pw';
+    SQL
+  args: {executable: /bin/bash, chdir: /}
+  environment:
+    YODA_ICAT_PW: "{{ (_icat_secret.content | b64decode).strip() }}"
+  when: "'role' in _catalog.stdout_lines or 'password' in _catalog.stdout_lines"
+  changed_when: true
   no_log: true
 
+- name: Catalog database
+  ansible.builtin.command: runuser -u postgres -- createdb -O "{{ yoda_db_user }}" "{{ yoda_db_name }}"
+  args: {chdir: /}
+  when: "'database' in _catalog.stdout_lines"
+  changed_when: true
+
 - name: Yoda's catalog setting (standard_conforming_strings off for the iRODS database)
-  ansible.builtin.shell: |
-    pg() { runuser -u postgres -- "$@"; }
-    v=$(pg psql -tAc "SELECT coalesce((SELECT 'set' FROM pg_db_role_setting s JOIN pg_database d ON d.oid = s.setdatabase
-         WHERE d.datname = '{{ yoda_db_name }}' AND 'standard_conforming_strings=off' = ANY(s.setconfig)), '')")
-    if [ "$v" != set ]; then pg psql -qc 'ALTER DATABASE "{{ yoda_db_name }}" SET standard_conforming_strings = off'; echo changed; fi
-  args: {executable: /bin/bash, chdir: /}
-  register: _scs
-  changed_when: "'changed' in _scs.stdout"
+  ansible.builtin.command: >-
+    runuser -u postgres -- psql -d postgres -v ON_ERROR_STOP=1 -qc
+    'ALTER DATABASE "{{ yoda_db_name }}" SET standard_conforming_strings = off'
+  args: {chdir: /}
+  when: "'setting' in _catalog.stdout_lines"
+  changed_when: true

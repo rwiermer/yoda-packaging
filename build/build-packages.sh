@@ -55,6 +55,6 @@ $DOCKER run --rm "${CA_ARGS[@]}" "${SIGN_ARGS[@]}" \
   -v "$OUT:/build/out" \
   -v "$NFPM:/usr/local/bin/nfpm:ro" \
   --env-file "$HERE/versions.env" \
-  -e TARGET="$TARGET" -e HOST_UID="$(id -u)" \
+  -e TARGET="$TARGET" -e HOST_UID="$(id -u)" -e YODA_NEXT_RELEASE \
   "$IMAGE" bash /build/src/packaging/build/inside.sh
 ls -l "$OUT"

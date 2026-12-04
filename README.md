@@ -20,7 +20,7 @@ Status: prototype, packaging Yoda v2.1.4 on iRODS 5.0.2. Design: [Yoda as packag
 | `quickstart/` | All-in-one Compose stack: PostgreSQL, provider, jobs, portal, DavRODS, Caddy TLS edge, Anubis; `--oidc` adds a Keycloak test IdP |
 | `ansible/` | Collection `yoda.deploy`: repository, config, database, provider, portal, davrods roles and `single_host` playbook |
 | `docs/` | [releasing.md](docs/releasing.md), [migrating.md](docs/migrating.md) (from the Yoda playbook) |
-| `tests/` | `test-packages.sh noble|el9`, `test-repo.sh <repo>`, `test-quickstart.sh [--oidc]`, `test-ansible.sh noble|el9 <repo>`; unit tests in `yoda-admin/tests` |
+| `tests/` | `test-packages.sh noble|el9`, `test-repo.sh <repo>`, `test-quickstart.sh [--oidc]`, `test-ansible.sh noble|el9 <repo> [next-repo]` (install, drift check and repair, update); unit tests in `yoda-admin/tests` |
 | `.github/workflows/` | `build.yml` (every push and PR), `release.yml` (tags), `upstream.yml` (daily upstream watch) |
 
 ## Quick start
@@ -97,7 +97,8 @@ Set `YODA_UPSTREAM` in `versions.env` to build from a fork. A daily workflow ope
 when upstream tags a new release. CI runs the unit tests, builds and tests the packages for Ubuntu
 24.04 and Rocky 9, builds a signed repository and installs from it, and runs the quickstart
 end-to-end tests (default and OIDC) and the Ansible collection on clean Ubuntu 24.04 and Rocky 9
-hosts on every push and pull request. Releasing: [docs/releasing.md](docs/releasing.md).
+hosts (install, an idempotent rerun, a drift check and repair, and an update to the next package
+release) on every push and pull request. Releasing: [docs/releasing.md](docs/releasing.md).
 
 ## License
 

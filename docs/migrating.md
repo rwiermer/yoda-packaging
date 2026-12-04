@@ -58,7 +58,8 @@ Then `yoda-admin config validate` must pass.
   `yoda.deploy` Ansible collection (`ansible/` in this repository). Use the collection's
   `repository`, `config`, `provider`, `portal` and `davrods` roles; skip `database` because the
   catalog already exists. The provider role sees `/etc/irods/server_config.json` and does not run
-  `setup_irods.py` again.
+  `setup_irods.py` again. Run it with `--check --diff` first: it lists every change it would
+  make to the host before it makes any (see "Day to day" in `ansible/README.md`).
 - **Containers**: run the `yoda-provider`, `yoda-portal` and `yoda-davrods` images against the same
   database, with the vault volume mounted at `/var/lib/irods/Vault`. Same `yoda.yml` and secrets.
   The quickstart's `compose.yml` shows every mount.

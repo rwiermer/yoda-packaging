@@ -127,6 +127,26 @@ def test_render_all_writes_atomically_with_modes_and_is_idempotent(root):
     assert render.render_all(raw, ["ruleset", "portal"], "2.1.4-1") == []
 
 
+def test_render_check_reports_drift_and_writes_nothing(root):
+    raw = {"zone": {"default_resource": "vaultResc"}}
+    cfg = os.path.join(paths.GENERATED, "ruleset", "rules_uu.cfg")
+    flask = os.path.join(paths.GENERATED, "portal", "flask.cfg")
+    # Nothing rendered yet: everything is drift, and nothing appears.
+    assert sorted(render.render_all(raw, ["ruleset", "portal"], "1", dry_run=True)) == sorted([cfg, flask])
+    assert not os.path.exists(cfg)
+    render.render_all(raw, ["ruleset", "portal"], "1")
+    assert render.render_all(raw, ["ruleset", "portal"], "1", dry_run=True) == []
+    # A hand edit and a loosened mode are drift; --check leaves them, a render repairs them.
+    with open(flask, "a") as fh:
+        fh.write("DEBUG = True\n")
+    os.chmod(cfg, 0o644)
+    assert sorted(render.render_all(raw, ["ruleset", "portal"], "1", dry_run=True)) == sorted([cfg, flask])
+    assert "DEBUG = True" in open(flask).read() and stat.S_IMODE(os.stat(cfg).st_mode) == 0o644
+    assert sorted(render.render_all(raw, ["ruleset", "portal"], "1")) == sorted([cfg, flask])
+    assert "DEBUG = True" not in open(flask).read() and stat.S_IMODE(os.stat(cfg).st_mode) == 0o640
+    assert render.render_all(raw, ["ruleset", "portal"], "1", dry_run=True) == []
+
+
 def test_render_only_installed_components(root):
     changed = render.render_all({}, ["portal"], "v")
     assert all("/portal/" in c for c in changed)

@@ -28,4 +28,52 @@ quickstart's `Caddyfile` and Anubis policies are the reference.
 ```
 
 Secrets missing from `yoda_secrets` are generated on the host by `yoda-admin secrets init`.
+
+## Day to day: drift checks and updates
+
+The playbook is meant to run regularly, not just once. A run on a host that matches the
+inventory changes nothing (`changed=0`), so any change it reports is real.
+
+```sh
+# Drift check: what a run would change, without changing anything (exit code 0; read changed=).
+ansible-playbook -i inventory yoda.deploy.single_host -e @site.yml --check --diff
+
+# Converge: put the drift back and install updates within the channel.
+ansible-playbook -i inventory yoda.deploy.single_host -e @site.yml
+```
+
+What a check reports, and a run then repairs:
+
+| Drift | Where it shows up |
+|-------|-------------------|
+| `yoda.yml`, drop-ins, secrets, TLS files differ from the inventory | the copy tasks, with `--diff` (secrets and keys are never shown) |
+| Hand edits or wrong modes of generated files (`/etc/yoda/generated`, `/etc/pam.d/irods`) | *Generated files match the configuration* (`yoda-admin config render --check`) |
+| Ruleset links, rule bases or exec scripts in `/etc/irods` | *Ruleset hooked into iRODS* (`yoda-ruleset-enable --check`) |
+| Catalog role, password, database or setting | *Catalog state* (prints what is off) |
+| Pending zone migrations or content out of sync | *Zone at the packaged version* (`yoda-admin zone upgrade --dry-run`) |
+| A Yoda service stopped or disabled | the service tasks |
+| Yoda updates available in the channel | *Yoda updates within the channel* |
+| A drop-in taken out of `yoda_config_dropins` | *Obsolete drop-ins removed* (only files the role wrote, marked by their first line) |
+| Catalog password in `server_config.json` differs from the secret | *Catalog password in server_config.json matches the secret* |
+
+**Updates.** With `yoda_update: true` (the default) every run installs the newest Yoda packages
+of `yoda_channel` (patch releases only; a new major.minor is a deliberate `yoda_channel`
+change). They require each other's exact release, so they update together in one transaction;
+then iRODS, the portal, DavRODS and the jobs restart and the zone upgrade applies new
+migrations. With `yoda_update: false` a run only enforces the configuration and installs what is
+missing, for example during a change freeze; the check then no longer reports pending updates.
+The package index is refreshed once it is older than `yoda_package_cache_valid_time` (seconds,
+default 3600), also in check mode. iRODS itself stays at `yoda_irods_version`: change it to
+upgrade iRODS (the server restarts).
+
+**Secrets.** A secret changed in `yoda_secrets` is written, and the services that read it
+restart. Each secret is root-only (0600), or 0640 for the group of the one service that reads it
+(`yoda_secret_groups`). Rotating `icat_db_password` is complete: the database role sets the new
+password on the catalog role and the provider role puts it into `server_config.json`. Rotating
+`irods_admin_password`, `irods_zone_key` or `irods_negotiation_key` also needs a change inside
+iRODS that the roles do not make yet; change those by hand, then update the inventory.
+
+A check does not start stopped services or wait for them, so a stopped iRODS shows up as drift
+in the service task and in the zone task. Check mode needs an installed host; on a new host run
+the playbook normally first.
 Coming from the Yoda playbook: see `docs/migrating.md` in yoda-packaging.

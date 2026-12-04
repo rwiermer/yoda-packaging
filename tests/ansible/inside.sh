@@ -18,13 +18,17 @@ cat ca.crt >> provider.crt
 openssl genpkey -genparam -algorithm DH -pkeyopt group:ffdhe2048 -out dhparams.pem 2>/dev/null
 rm -f p.csr ext.cnf ca.srl ca.key; chmod 600 provider.key; cd /
 
+# The site's repository URL is file:///srv/repo; publishing a release = pointing it elsewhere.
+ln -sfn /srv/repo-current /srv/repo
+
 export ANSIBLE_COLLECTIONS_PATH=/collections ANSIBLE_STDOUT_CALLBACK=default ANSIBLE_FORCE_COLOR=0
 # DavRODS reaches iRODS at zone.host, so the provider sees it coming from one of this host's
 # addresses (IPv4 or IPv6, depending on the Docker network): permit them all.
 IPS="$(getent ahosts provider.yoda.test | awk '{print $1}' | sort -u | python3 -c 'import json,sys; print(json.dumps(sys.stdin.read().split()))')"
 printf '{"yoda_config_dropins": {"20-site": {"instance": {"name": "vm-test"}}, "30-davrods": {"davrods": {"anonymous_client_addresses": %s}}}}' "$IPS" > /tmp/extra.json
 run() { /opt/ansible/bin/ansible-playbook -i localhost, -c local -e ansible_python_interpreter=/usr/bin/python3 \
-  -e @/test/site.yml -e @/tmp/extra.json yoda.deploy.single_host -e yoda_hosts=localhost; }
+  -e @/test/site.yml -e @/tmp/extra.json yoda.deploy.single_host -e yoda_hosts=localhost "$@"; }
+changed() { grep -oE 'changed=[0-9]+' "$1" | tail -1 | cut -d= -f2; }
 echo "== first run"
 diag() { echo "-- diagnostics"; ls -l /etc/shadow; journalctl -n 40 --no-pager 2>/dev/null | grep -iE 'pam|sudo|postgres' || true; }
 run > /tmp/run1.log 2>&1 || { tail -40 /tmp/run1.log; diag; fail "first run"; }
@@ -58,4 +62,76 @@ echo "== second run changes nothing"
 run > /tmp/run2.log 2>&1 || { tail -40 /tmp/run2.log; fail "second run"; }
 grep -E 'changed=0 ' /tmp/run2.log >/dev/null || { grep -B3 'changed:' /tmp/run2.log | head -30; fail "second run changed something"; }
 pass "second run: changed=0"
+
+echo "== day to day: drift check (check mode)"
+run --check --diff > /tmp/check1.log 2>&1 || { tail -40 /tmp/check1.log; fail "check mode on a converged host"; }
+[ "$(changed /tmp/check1.log)" = 0 ] || { grep -B3 -A8 '^changed:' /tmp/check1.log | head -60; fail "check mode reports drift on a converged host"; }
+pass "check mode on a converged host: changed=0"
+
+# Drift by hand: a generated file edited, a file mode loosened, a service stopped, a ruleset
+# link removed, a catalog setting dropped.
+FLASK=/etc/yoda/generated/portal/flask.cfg RULES=/etc/yoda/generated/ruleset/rules_uu.cfg
+echo "DEBUG = True  # hand edit" >> "$FLASK"
+chmod 0644 "$RULES"
+systemctl stop yoda-davrods
+rm /etc/irods/genquery.py
+runuser -u postgres -- psql -d postgres -qc 'ALTER DATABASE "ICAT" RESET standard_conforming_strings'
+run --check --diff > /tmp/check2.log 2>&1 || { tail -40 /tmp/check2.log; fail "check mode with drift"; }
+for t in "Generated files match the configuration" "Ruleset hooked into iRODS" "DavRODS service" "Catalog state"; do
+  grep -A1 "TASK \[.*$t" /tmp/check2.log | grep -q '^changed' || { grep -A4 "TASK \[.*$t" /tmp/check2.log; fail "check mode missed drift: $t"; }
+done
+grep -q "hand edit" "$FLASK" && [ "$(stat -c %a "$RULES")" = 644 ] && [ ! -e /etc/irods/genquery.py ] \
+  && ! systemctl is-active -q yoda-davrods || fail "check mode changed the host"
+pass "check mode reports the drift ($(changed /tmp/check2.log) changes) and changes nothing"
+
+run > /tmp/run3.log 2>&1 || { tail -40 /tmp/run3.log; fail "repair run"; }
+! grep -q "hand edit" "$FLASK" && [ "$(stat -c %a "$RULES")" = 640 ] && [ -L /etc/irods/genquery.py ] \
+  && systemctl is-active -q yoda-davrods || fail "a run did not repair the drift"
+[ "$(runuser -u postgres -- psql -d ICAT -tAc 'SHOW standard_conforming_strings')" = off ] || fail "catalog setting not repaired"
+run --check > /tmp/check3.log 2>&1 && [ "$(changed /tmp/check3.log)" = 0 ] || { tail -30 /tmp/check3.log; fail "drift left after the repair"; }
+pass "a run repairs the drift; check mode is clean again"
+
+echo "== day to day: rotate the catalog password, add a drop-in, then take it out again"
+python3 - <<'PY'
+import json
+x = json.load(open("/tmp/extra.json"))
+x["yoda_config_dropins"]["40-test"] = {"portal": {"token_lifetime": 30}}
+x["yoda_secrets"] = {"icat_db_password": "Rotated'Pass-0123456789"}
+json.dump(x, open("/tmp/extra2.json", "w"))
+PY
+run -e @/tmp/extra2.json > /tmp/run5.log 2>&1 || { tail -40 /tmp/run5.log; fail "rotation run"; }
+grep -q "^# Managed by Ansible" /etc/yoda/yoda.d/40-test.yml || fail "drop-in not written with its header"
+PGPASSWORD="Rotated'Pass-0123456789" psql -h 127.0.0.1 -U irods -d ICAT -tAc 'SELECT 1' >/dev/null || fail "catalog role password not rotated"
+grep -q "Rotated'Pass-0123456789" /etc/irods/server_config.json || fail "server_config.json kept the old catalog password"
+su irods -s /bin/bash -c "yoda-admin check --zone" > /tmp/check.log 2>&1 || { cat /tmp/check.log; fail "zone unhealthy after the rotation"; }
+run -e @/tmp/extra2.json --check > /tmp/check6.log 2>&1 && [ "$(changed /tmp/check6.log)" = 0 ] \
+  || { grep -B3 -A8 '^changed:' /tmp/check6.log | head -40; fail "drift right after the rotation run"; }
+run > /tmp/run6.log 2>&1 || { tail -40 /tmp/run6.log; fail "run without the drop-in"; }
+[ ! -e /etc/yoda/yoda.d/40-test.yml ] || fail "obsolete drop-in left in place"
+[ -e /etc/yoda/yoda.d/20-site.yml ] || fail "a current drop-in was removed"
+pass "catalog password rotated (role, server, zone healthy); obsolete drop-in removed"
+
+if [ -d /srv/repo-next ]; then
+  echo "== day to day: update to the next package release"
+  before="$(yoda-admin --version)"
+  ln -sfn /srv/repo-next /srv/repo
+  # As if the index had aged past yoda_package_cache_valid_time since the last run.
+  run --check -e yoda_package_cache_valid_time=0 > /tmp/check4.log 2>&1 || { tail -40 /tmp/check4.log; fail "check mode with an update available"; }
+  grep -A1 "TASK \[.*Yoda updates within the channel" /tmp/check4.log | grep -q '^changed' \
+    || { grep -A4 "Yoda updates within" /tmp/check4.log; fail "check mode did not report the update"; }
+  [ "$(yoda-admin --version)" = "$before" ] || fail "check mode installed the update"
+  pass "check mode reports the update and installs nothing"
+  run -e yoda_package_cache_valid_time=0 > /tmp/run4.log 2>&1 || { tail -40 /tmp/run4.log; fail "update run"; }
+  after="$(yoda-admin --version)"
+  [ "$after" != "$before" ] || fail "update run left $before"
+  for p in yoda-admin yoda-ruleset yoda-pam yoda-portal yoda-davrods; do
+    if command -v dpkg-query >/dev/null; then v="$(dpkg-query -W -f '${Version}' "$p")"; else v="$(rpm -q --qf '%{VERSION}-%{RELEASE}' "$p")"; fi
+    echo "$v" | grep -q -- "-$(echo "$after" | sed -E 's/.*release [0-9.]+-([0-9]+).*/\1/')" || fail "$p not updated ($v)"
+  done
+  grep -q "RUNNING HANDLER \[yoda.deploy.config : yoda restart all\]" /tmp/run4.log || fail "no restart after the update"
+  for s in irods postgresql yoda-portal yoda-davrods yoda-jobs; do systemctl is-active -q "$s" || fail "$s not active after the update"; done
+  su irods -s /bin/bash -c "yoda-admin check --zone" > /tmp/check.log 2>&1 || { cat /tmp/check.log; fail "yoda-admin check after the update"; }
+  run --check -e yoda_package_cache_valid_time=0 > /tmp/check5.log 2>&1 && [ "$(changed /tmp/check5.log)" = 0 ] || { grep -B3 -A8 '^changed:' /tmp/check5.log | head -40; fail "drift after the update"; }
+  pass "update: $before -> $after, services restarted, zone healthy, check mode clean"
+fi
 echo "ALL PASSED (ansible, $(. /etc/os-release; echo "$ID $VERSION_ID"))"

@@ -62,11 +62,11 @@ init)
   ;;
 up)
   url() { awk -v k="$1:" '/^urls:/{u=1; next} /^[^ #]/{u=0} u && $1==k {print $2; exit}' config/yoda.yml; }
-  YODA_PORTAL_FQDN="$(url portal)" YODA_DAVRODS_FQDN="$(url davrods)" \
+  export YODA_PORTAL_FQDN="$(url portal)" YODA_DAVRODS_FQDN="$(url davrods)" YODA_DAVRODS_ANONYMOUS_FQDN="$(url davrods_anonymous)"
   prof=(); [ -d config/oidc ] && prof=(--profile oidc)
   # The portal always mounts this secret; it stays empty without OIDC.
   [ -e config/secrets/oidc_client_secret ] || install -m 0600 /dev/null config/secrets/oidc_client_secret
-  YODA_DAVRODS_ANONYMOUS_FQDN="$(url davrods_anonymous)" docker compose "${prof[@]}" up -d "$@" ;;
+  docker compose "${prof[@]}" up -d "$@" ;;
 down)  docker compose --profile oidc down "$@" ;;
 logs)  docker compose logs -f "$@" ;;
 admin) docker compose exec -u irods provider yoda-admin "$@" ;;

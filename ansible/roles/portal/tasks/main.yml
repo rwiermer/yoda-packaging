@@ -1,5 +1,22 @@
 - name: yoda-portal
-  ansible.builtin.package: {name: yoda-portal, state: latest}
+  ansible.builtin.package: {name: yoda-portal, state: present}   # updates: yoda.deploy.config
+  notify: restart yoda-portal
+
+- name: Which portal secrets exist
+  ansible.builtin.stat: {path: "/etc/yoda/secrets/{{ item }}"}
+  loop: "{{ _portal_secrets }}"
+  register: _portal_secret_files
+
+# The package creates the yoda-portal group; on a first install the config role ran before it.
+- name: Secrets the portal reads (flask.cfg looks them up at start)
+  ansible.builtin.file:
+    path: "/etc/yoda/secrets/{{ item.item }}"
+    owner: root
+    group: yoda-portal
+    mode: "0640"
+  loop: "{{ _portal_secret_files.results }}"
+  loop_control: {label: "{{ item.item }}"}
+  when: item.stat.exists
   notify: restart yoda-portal
 
 - name: Portal service
