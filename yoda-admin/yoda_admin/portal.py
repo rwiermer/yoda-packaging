@@ -36,6 +36,9 @@ def command(full: Dict[str, Any]) -> List[str]:
            "--startup-log"]
     for p in po["trusted_proxies"]:
         cmd += ["--trust-proxy", p]
+    if full["environment"] == "development":
+        # Restart the daemon process when a loaded Python module changes (checked every second).
+        cmd += ["--reload-on-changes"]
     if os.geteuid() == 0:
         cmd += ["--user", "yoda-portal", "--group", "yoda-portal"]
     return cmd

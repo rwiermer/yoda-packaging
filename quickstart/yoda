@@ -2,8 +2,14 @@
 # ./yoda init [--domain portal.example.org] [--oidc]   create config/, secrets and certificates
 #                                             --oidc: sign-in with a test OIDC provider (Keycloak)
 # ./yoda up | down | logs | admin <args>        thin wrappers around docker compose
+# ./yoda compose <args>                         docker compose with this stack's files (dev mode too)
+# ./yoda dev up|sync|test|debugpy|off           run local source trees in the stack (docs/development.md)
 set -euo pipefail
 cd "$(dirname "$0")"
+self="$PWD/$(basename "$0")"
+# Development mode (./yoda dev up) mounts local source trees over the packaged code; every
+# command below then uses compose.dev.yml too.
+if [ -f config/dev.env ]; then set -a; . config/dev.env; set +a; fi
 VERSION="${YODA_VERSION:-2.1.4}"
 IMG="${YODA_REGISTRY:-}yoda-provider:$VERSION"
 cmd="${1:-help}"; shift || true
@@ -70,5 +76,93 @@ up)
 down)  docker compose --profile oidc down "$@" ;;
 logs)  docker compose logs -f "$@" ;;
 admin) docker compose exec -u irods provider yoda-admin "$@" ;;
-*) sed -n '2,3p' "$0"; exit 2 ;;
+compose) docker compose "$@" ;;
+dev)
+  # Mount the Yoda ruleset, portal and this repository's yoda-admin and provider scripts over
+  # the packaged code, so an edit is live without building packages or images.
+  [ -e config/yoda.yml ] || { echo "run ./yoda init first"; exit 1; }
+  . ../versions.env
+  sub="${1:-help}"; shift || true
+  src_ruleset="${YODA_DEV_RULESET:-$PWD/src/yoda-ruleset}"; src_portal="${YODA_DEV_PORTAL:-$PWD/src/yoda-portal}"
+  while [ $# -gt 0 ]; do case "$1" in
+    --ruleset) src_ruleset="$(cd "$2" && pwd)"; shift 2 ;;
+    --portal)  src_portal="$(cd "$2" && pwd)"; shift 2 ;;
+    *) break ;; esac; done
+  sync() {
+    # What the package build does to a source tree, done in place: the compiled rule base, the
+    # links to the files yoda-admin renders, and VERSION files (kept out of git).
+    command -v make >/dev/null || { echo "make is needed to compile rules-uu.re"; exit 1; }
+    make -s -C "$src_ruleset" rules-uu.re
+    ln -sfn /etc/yoda/generated/ruleset/rules_uu.cfg "$src_ruleset/rules_uu.cfg"
+    ln -sfn /etc/yoda/generated/portal/flask.cfg "$src_portal/flask.cfg"
+    for d in "$src_ruleset" "$src_portal"; do
+      echo "$YODA_VERSION-dev" > "$d/VERSION"
+      if [ -d "$d/.git" ] && ! grep -qx /VERSION "$d/.git/info/exclude" 2>/dev/null; then
+        mkdir -p "$d/.git/info"; echo /VERSION >> "$d/.git/info/exclude"
+      fi
+    done
+  }
+  case "$sub" in
+  up)
+    for r in yoda-ruleset:"$src_ruleset":"$YODA_RULESET_REF" yoda-portal:"$src_portal":"$YODA_PORTAL_REF"; do
+      IFS=: read -r name dir ref <<<"$r"
+      if [ ! -d "$dir" ]; then
+        echo "cloning $name $ref into $dir"
+        git -c advice.detachedHead=false clone -q --branch "$ref" "$YODA_UPSTREAM/$name.git" "$dir"
+      fi
+    done
+    sync
+    install -d config/dev/python
+    cat > config/dev.env <<ENV
+COMPOSE_FILE=compose.yml:compose.dev.yml
+YODA_DEV_RULESET=$src_ruleset
+YODA_DEV_PORTAL=$src_portal
+ENV
+    set -a; . config/dev.env; set +a
+    exec "$self" up "$@" ;;
+  sync)
+    sync
+    # The rule language engine caches rules-uu.re in shared memory; SIGHUP makes iRODS 5 reload
+    # its configuration and rule engines in a second, without restarting the container.
+    if [ -n "$(docker compose ps -q provider 2>/dev/null)" ]; then
+      docker compose exec -T -u irods provider sh -c '
+        s="$(pgrep -o -x irodsServer)"; old="$(pgrep -P "$s" -x irodsAgent)"; kill -HUP "$s"
+        for i in $(seq 1 100); do
+          new="$(pgrep -P "$s" -x irodsAgent)"
+          [ -n "$new" ] && [ "$new" != "$old" ] && ils / >/dev/null 2>&1 && break; sleep 0.2
+        done'
+      echo "rules-uu.re rebuilt and iRODS reloaded"
+    else
+      echo "rules-uu.re rebuilt"
+    fi ;;
+  debugpy)
+    # debugpy for the Python versions in the images (3.12), mounted into the provider and portal.
+    install -d config/dev/python
+    cp dev/yoda_debug.py config/dev/python/
+    docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD/config/dev/python:/out" \
+      --entrypoint /usr/lib/yoda/portal/venv/bin/pip "${YODA_REGISTRY:-}yoda-portal:$VERSION" \
+      install -q --no-compile --target /out --upgrade debugpy
+    echo "debugpy installed: call yoda_debug.breakpoint() in a rule or the portal (docs/development.md)" ;;
+  test)
+    # Upstream unit tests inside the running containers: the Python and dependencies of the packages.
+    what="${1:-unit}"; shift || true
+    run_ruleset() { docker compose exec -T -u irods provider sh -c 'cd /usr/share/yoda/ruleset/unit-tests &&
+      PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=../util:..:/usr/lib/yoda/ruleset/site-packages python3 -m unittest unit_tests'; }
+    run_portal() { docker compose exec -T portal sh -c 'cd /usr/share/yoda/portal/unit-tests &&
+      PYTHONDONTWRITEBYTECODE=1 /usr/lib/yoda/portal/venv/bin/python -m unittest'; }
+    case "$what" in
+      unit) run_ruleset; run_portal ;;
+      ruleset) run_ruleset ;;
+      portal) run_portal ;;
+      # Rule-level tests against the zone, e.g. 'util.collection.*'. Many need Yoda's test data.
+      integration) docker compose exec -T -u irods provider /usr/share/yoda/ruleset/tools/run-integration-tests.sh "${1:?pattern, e.g. util.collection.*}" ;;
+      *) echo "usage: ./yoda dev test [unit|ruleset|portal|integration <pattern>]"; exit 2 ;;
+    esac ;;
+  off)
+    rm -f config/dev.env
+    unset COMPOSE_FILE
+    exec "$self" up "$@" ;;
+  *) echo "usage: ./yoda dev up [--ruleset DIR] [--portal DIR] | sync | test [unit|ruleset|portal|integration <pattern>] | debugpy | off"; exit 2 ;;
+  esac ;;
+*) sed -n '2,6p' "$self"; exit 2 ;;
 esac

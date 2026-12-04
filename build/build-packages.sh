@@ -23,8 +23,15 @@ fetch() {  # repo ref dir
   git -C "$SRC/$3" fetch -q --depth 1 origin "refs/tags/$2:refs/tags/$2" 2>/dev/null || git -C "$SRC/$3" fetch -q origin "$2"
   git -C "$SRC/$3" checkout -q "$2"
 }
-fetch yoda-ruleset "$YODA_RULESET_REF" yoda-ruleset
-fetch yoda-portal "$YODA_PORTAL_REF" yoda-portal
+# Development: YODA_RULESET_SRC / YODA_PORTAL_SRC build from a local working tree instead of the
+# pinned ref, to test a change as a package (docs/development.md). Never for a release.
+DEV_SRC=()
+if [ -n "${YODA_RULESET_SRC:-}" ]; then
+  DEV_SRC+=(-v "$(cd "$YODA_RULESET_SRC" && pwd):/build/sources/yoda-ruleset:ro"); echo "ruleset from $YODA_RULESET_SRC"
+else fetch yoda-ruleset "$YODA_RULESET_REF" yoda-ruleset; fi
+if [ -n "${YODA_PORTAL_SRC:-}" ]; then
+  DEV_SRC+=(-v "$(cd "$YODA_PORTAL_SRC" && pwd):/build/sources/yoda-portal:ro"); echo "portal from $YODA_PORTAL_SRC"
+else fetch yoda-portal "$YODA_PORTAL_REF" yoda-portal; fi
 fetch yoda "$YODA_ANSIBLE_REF" yoda
 
 # Upstream DavRODS package for this distro, checksum-verified, published next to ours.
@@ -51,7 +58,7 @@ fi
 
 $DOCKER run --rm "${CA_ARGS[@]}" "${SIGN_ARGS[@]}" \
   -v "$HERE:/build/src/packaging:ro" \
-  -v "$SRC:/build/sources:ro" \
+  -v "$SRC:/build/sources:ro" "${DEV_SRC[@]}" \
   -v "$OUT:/build/out" \
   -v "$NFPM:/usr/local/bin/nfpm:ro" \
   --env-file "$HERE/versions.env" \

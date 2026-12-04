@@ -19,7 +19,7 @@ Status: prototype, packaging Yoda v2.1.4 on iRODS 5.0.2. Design: [Yoda as packag
 | `images/` | `yoda-provider` (iRODS 5 + ruleset + PAM stack; also the `jobs` role), `yoda-portal` (non-root, mod_wsgi-express), `yoda-davrods` (non-root, read-only) |
 | `quickstart/` | All-in-one Compose stack: PostgreSQL, provider, jobs, portal, DavRODS, Caddy TLS edge, Anubis; `--oidc` adds a Keycloak test IdP |
 | `ansible/` | Collection `yoda.deploy`: repository, config, database, provider, portal, davrods roles and `single_host` playbook |
-| `docs/` | [releasing.md](docs/releasing.md), [migrating.md](docs/migrating.md) (from the Yoda playbook) |
+| `docs/` | [development.md](docs/development.md) (edit, debug and test with live reload), [releasing.md](docs/releasing.md), [migrating.md](docs/migrating.md) (from the Yoda playbook) |
 | `tests/` | `test-packages.sh noble|el9`, `test-repo.sh <repo>`, `test-quickstart.sh [--oidc]`, `test-ansible.sh noble|el9 <repo> [next-repo]` (install, drift check and repair, update); unit tests in `yoda-admin/tests` |
 | `.github/workflows/` | `build.yml` (every push and PR), `release.yml` (tags), `upstream.yml` (daily upstream watch) |
 
@@ -34,6 +34,9 @@ cd quickstart && ./yoda init && ./yoda up      # ./yoda init --oidc: sign-in wit
 ```
 
 Behind a TLS-intercepting proxy set `BUILD_CA_BUNDLE=/path/ca.crt` for both build scripts.
+
+To work on the ruleset, the portal or `yoda-admin`, `./yoda dev up` runs the same stack with your
+source trees mounted, so an edit is live without a rebuild: see [docs/development.md](docs/development.md).
 
 ## Installing from the package repository
 

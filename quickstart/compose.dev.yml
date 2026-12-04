@@ -1,0 +1,40 @@
+# Development override, used by `./yoda dev up` (see docs/development.md): the same images, with
+# local source trees mounted over the packaged code. An edit is live without building packages
+# or images:
+#   ruleset Python and .r files (after `./yoda dev sync`): the next iRODS connection
+#   portal Python and templates: mod_wsgi reloads on change (environment: development)
+#   yoda-admin and the provider scripts: the next command, or `./yoda compose restart <service>`
+# Never use this file in production.
+x-admin: &admin ../yoda-admin/yoda_admin:/usr/lib/yoda/admin/yoda_admin:ro
+
+services:
+  provider:
+    volumes:
+      - *admin
+      - ${YODA_DEV_RULESET:?run ./yoda dev up}:/usr/share/yoda/ruleset:ro
+      - ../images/provider/entrypoint.sh:/usr/lib/yoda/provider/entrypoint.sh:ro
+      - ../pkg/ruleset/core.py:/usr/share/yoda/ruleset-irods/core.py:ro
+      - ../pkg/ruleset/provider-config.py:/usr/lib/yoda/provider/provider-config.py:ro
+      - ../pkg/ruleset/yoda-ruleset-enable:/usr/sbin/yoda-ruleset-enable:ro
+      # On the ruleset's sys.path (core.py): debugpy (./yoda dev debugpy) and a yoda_site.py of your own.
+      - ./config/dev/python:/etc/yoda/rules.d:ro
+    ports: ["127.0.0.1:5678:5678"]   # debugpy in a rule (docs/development.md)
+
+  jobs:
+    volumes:
+      - *admin
+      - ${YODA_DEV_RULESET:?run ./yoda dev up}:/usr/share/yoda/ruleset:ro
+      - ../images/provider/entrypoint.sh:/usr/lib/yoda/provider/entrypoint.sh:ro
+      - ../pkg/ruleset/provider-config.py:/usr/lib/yoda/provider/provider-config.py:ro
+
+  portal:
+    volumes:
+      - *admin
+      - ${YODA_DEV_PORTAL:?run ./yoda dev up}:/usr/share/yoda/portal:ro
+      - ./config/dev/python:/opt/yoda-dev/python:ro
+      - ./dev/yoda-dev.pth:/usr/lib/yoda/portal/venv/lib/python3.12/site-packages/yoda-dev.pth:ro
+    ports: ["127.0.0.1:5679:5678"]   # debugpy in the portal (docs/development.md)
+
+  davrods:
+    volumes:
+      - *admin

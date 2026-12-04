@@ -2,5 +2,6 @@
 dist/
 images/*/dist/
 quickstart/config/
+quickstart/src/
 __pycache__/
 *.pyc
