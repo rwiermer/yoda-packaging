@@ -1,2 +1,2 @@
-# The portal listens on portal.listen (yoda.yml, default 0.0.0.0:8080) for your TLS proxy.
+# The portal listens on portal.listen (yoda.yml, default 127.0.0.1:8080) for your TLS proxy.
 yoda_portal_state: started
