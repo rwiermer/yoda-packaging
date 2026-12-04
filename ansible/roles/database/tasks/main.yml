@@ -24,8 +24,6 @@
   ansible.builtin.meta: flush_handlers
 
 - name: PostgreSQL accepts connections (a restart above takes a moment)
-  become: true
-  become_user: postgres
   ansible.builtin.command: pg_isready -q
   register: _pg_ready
   retries: 30
@@ -38,12 +36,13 @@
   register: _icat_secret
   no_log: true
 
+# Commands run as postgres through runuser, not become: sudo's PAM account check can fail on
+# minimal hosts and containers, and runuser (root only) has none.
 - name: Catalog role and database
-  become: true
-  become_user: postgres
   ansible.builtin.shell: |
     set -e
-    psql -v ON_ERROR_STOP=1 -v pw="$YODA_ICAT_PW" -q <<'SQL'
+    pg() { runuser -u postgres -- "$@"; }
+    pg psql -v ON_ERROR_STOP=1 -v pw="$YODA_ICAT_PW" -q <<'SQL'
     DO $$ BEGIN
       IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '{{ yoda_db_user }}') THEN
         CREATE ROLE "{{ yoda_db_user }}" LOGIN;
@@ -51,10 +50,10 @@
     END $$;
     ALTER ROLE "{{ yoda_db_user }}" PASSWORD :'pw';
     SQL
-    if ! psql -tAc "SELECT 1 FROM pg_database WHERE datname = '{{ yoda_db_name }}'" | grep -q 1; then
-      createdb -O "{{ yoda_db_user }}" "{{ yoda_db_name }}"; echo changed
+    if ! pg psql -tAc "SELECT 1 FROM pg_database WHERE datname = '{{ yoda_db_name }}'" | grep -q 1; then
+      pg createdb -O "{{ yoda_db_user }}" "{{ yoda_db_name }}"; echo changed
     fi
-  args: {executable: /bin/bash}
+  args: {executable: /bin/bash, chdir: /}
   environment:
     YODA_ICAT_PW: "{{ (_icat_secret.content | b64decode).strip() }}"
   register: _db
@@ -62,12 +61,11 @@
   no_log: true
 
 - name: Yoda's catalog setting (standard_conforming_strings off for the iRODS database)
-  become: true
-  become_user: postgres
   ansible.builtin.shell: |
-    v=$(psql -tAc "SELECT coalesce((SELECT 'set' FROM pg_db_role_setting s JOIN pg_database d ON d.oid = s.setdatabase
+    pg() { runuser -u postgres -- "$@"; }
+    v=$(pg psql -tAc "SELECT coalesce((SELECT 'set' FROM pg_db_role_setting s JOIN pg_database d ON d.oid = s.setdatabase
          WHERE d.datname = '{{ yoda_db_name }}' AND 'standard_conforming_strings=off' = ANY(s.setconfig)), '')")
-    if [ "$v" != set ]; then psql -qc 'ALTER DATABASE "{{ yoda_db_name }}" SET standard_conforming_strings = off'; echo changed; fi
-  args: {executable: /bin/bash}
+    if [ "$v" != set ]; then pg psql -qc 'ALTER DATABASE "{{ yoda_db_name }}" SET standard_conforming_strings = off'; echo changed; fi
+  args: {executable: /bin/bash, chdir: /}
   register: _scs
   changed_when: "'changed' in _scs.stdout"

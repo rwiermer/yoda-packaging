@@ -25,7 +25,8 @@ printf '{"yoda_config_dropins": {"20-site": {"instance": {"name": "vm-test"}}, "
 run() { /opt/ansible/bin/ansible-playbook -i localhost, -c local -e ansible_python_interpreter=/usr/bin/python3 \
   -e @/test/site.yml -e @/tmp/extra.json yoda.deploy.single_host -e yoda_hosts=localhost; }
 echo "== first run"
-run > /tmp/run1.log 2>&1 || { tail -40 /tmp/run1.log; fail "first run"; }
+diag() { echo "-- diagnostics"; ls -l /etc/shadow; journalctl -n 40 --no-pager 2>/dev/null | grep -iE 'pam|sudo|postgres' || true; }
+run > /tmp/run1.log 2>&1 || { tail -40 /tmp/run1.log; diag; fail "first run"; }
 pass "playbook installed and configured Yoda ($(grep -oE 'changed=[0-9]+' /tmp/run1.log | tail -1))"
 
 echo "== checks"

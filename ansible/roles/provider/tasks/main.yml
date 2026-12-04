@@ -161,9 +161,8 @@
   ansible.builtin.meta: flush_handlers
 
 - name: iRODS answers the service account
-  become: true
-  become_user: irods
-  ansible.builtin.command: ils /{{ _zone_name }}
+  ansible.builtin.command: runuser -u irods -- ils /{{ _zone_name }}
+  args: {chdir: /}
   vars: {_zone_name: "{{ (yoda_config.zone | default({})).name | default('tempZone') }}"}
   register: _ils
   retries: 30
@@ -172,9 +171,8 @@
   changed_when: false
 
 - name: Zone at the packaged version (migrations and content sync; idempotent)
-  become: true
-  become_user: irods
-  ansible.builtin.command: yoda-admin zone upgrade --wait 120
+  ansible.builtin.command: runuser -u irods -- yoda-admin zone upgrade --wait 120
+  args: {chdir: /}
   register: _zone
   changed_when: "'changes: 0' not in _zone.stdout"
   when: yoda_zone_upgrade
