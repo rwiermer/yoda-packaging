@@ -19,9 +19,10 @@ openssl genpkey -genparam -algorithm DH -pkeyopt group:ffdhe2048 -out dhparams.p
 rm -f p.csr ext.cnf ca.srl ca.key; chmod 600 provider.key; cd /
 
 export ANSIBLE_COLLECTIONS_PATH=/collections ANSIBLE_STDOUT_CALLBACK=default ANSIBLE_FORCE_COLOR=0
-# DavRODS reaches iRODS at zone.host, so the provider sees it coming from this host's address.
-IP="$(getent hosts provider.yoda.test | awk '{print $1; exit}')"
-printf '{"yoda_config_dropins": {"20-site": {"instance": {"name": "vm-test"}}, "30-davrods": {"davrods": {"anonymous_client_addresses": ["%s"]}}}}' "$IP" > /tmp/extra.json
+# DavRODS reaches iRODS at zone.host, so the provider sees it coming from one of this host's
+# addresses (IPv4 or IPv6, depending on the Docker network): permit them all.
+IPS="$(getent ahosts provider.yoda.test | awk '{print $1}' | sort -u | python3 -c 'import json,sys; print(json.dumps(sys.stdin.read().split()))')"
+printf '{"yoda_config_dropins": {"20-site": {"instance": {"name": "vm-test"}}, "30-davrods": {"davrods": {"anonymous_client_addresses": %s}}}}' "$IPS" > /tmp/extra.json
 run() { /opt/ansible/bin/ansible-playbook -i localhost, -c local -e ansible_python_interpreter=/usr/bin/python3 \
   -e @/test/site.yml -e @/tmp/extra.json yoda.deploy.single_host -e yoda_hosts=localhost; }
 echo "== first run"
@@ -49,7 +50,8 @@ curl -s -u "rods:$pw" -o /tmp/down.bin http://127.0.0.1:8081/rods/vm-test.bin
 [ "$(sha256sum < /tmp/up.bin)" = "$(sha256sum < /tmp/down.bin)" ] || fail "WebDAV download differs from the upload"
 pass "WebDAV upload and download as rods"
 code="$(curl -s -X PROPFIND -H 'Depth: 0' -o /dev/null -w '%{http_code}' http://127.0.0.1:8082/)"
-[ "$code" = 207 ] || fail "anonymous WebDAV (HTTP $code)"
+[ "$code" = 207 ] || { echo "permitted: $IPS"; journalctl -n 300 --no-pager 2>/dev/null | grep -iE 'anonymous|client.addr|error' | tail -15
+  journalctl -u yoda-davrods -n 15 --no-pager 2>/dev/null; fail "anonymous WebDAV (HTTP $code)"; }
 pass "anonymous WebDAV answers"
 
 echo "== second run changes nothing"
