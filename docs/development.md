@@ -39,8 +39,8 @@ Your clones should be at, or close to, the pinned release. The images contain th
 the Python dependencies of that release.
 
 Then open <https://localhost> and sign in as `rods`. The password is in
-`config/secrets/irods_admin_password`. If port 443 is taken, set `YODA_HTTPS_PORT=8443` before
-`./yoda init` and `./yoda up`. On the first visit, Anubis shows its proof-of-work page once.
+`config/secrets/irods_admin_password`. If port 443 is taken, run `./yoda init --https-port 8443`
+(other ports: [quickstart.md](quickstart.md#ports)). On the first visit, Anubis shows its proof-of-work page once.
 
 `./yoda dev up` also runs a `sync` step on each tree. This step does what the package build does,
 but in place. It compiles `rules-uu.re`, links `rules_uu.cfg` and `flask.cfg` to the files that

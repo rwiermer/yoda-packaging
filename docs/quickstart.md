@@ -28,7 +28,7 @@ The host also needs:
 - Network access to GitHub, Docker Hub, `ghcr.io`, `quay.io` (only for `--oidc`) and
   `packages.irods.org`, plus your distribution's package mirrors during the image build.
 - About 10 GB of free disk space for the images, build cache and data, and 4 GB of RAM.
-- Free TCP ports 443 (or the port in `YODA_HTTPS_PORT`) and 1247 (iRODS).
+- Free TCP ports 443 and 1247 (iRODS), or the ports you choose (see [Ports](#ports)).
 
 Docker Hub limits anonymous image pulls per IP address. If `./yoda up` or a build fails with
 `429 Too Many Requests`, run `docker login` with a (free) Docker Hub account and try again.
@@ -127,7 +127,7 @@ Yoda is running. The certificate is self-signed, so the browser warns once per a
   Portal:            https://localhost
   WebDAV:            https://data.localhost  (drive mapping, rclone, Cyberduck, curl)
   Public WebDAV:     https://public.data.localhost  (anonymous, read-only)
-  iRODS (iCommands): localhost port 1247, zone tempZone
+  iRODS (iCommands): host localhost, port 1247, zone tempZone
 
   Sign in as:        rods (administrator)
   Its password:      cat config/secrets/irods_admin_password
@@ -150,16 +150,65 @@ Browsers resolve `*.localhost` to your own machine. To reach the stack from othe
 `./yoda init --domain yoda.example.org` (on a fresh `config/`) and point the DNS names
 `yoda.example.org`, `data.yoda.example.org` and `public.data.yoda.example.org` at the host.
 
-If port 443 is taken, set `YODA_HTTPS_PORT=8443` (export it, or prefix both `./yoda init` and
-`./yoda up`) and use `https://localhost:8443`.
+### Ports
+
+By default the portal and both WebDAV addresses share port 443 (told apart by their host names),
+and iRODS uses port 1247. Each can have a host port of its own, chosen at `./yoda init`:
+
+```sh
+./yoda init --https-port 8443 --davrods-port 8444 --davrods-anonymous-port 8445 --irods-port 11247
+./yoda up
+```
+
+| Option | Default | What listens there |
+|---|---|---|
+| `--https-port` | 443 | the portal (and the test IdP with `--oidc`) |
+| `--davrods-port` | the `--https-port` | WebDAV |
+| `--davrods-anonymous-port` | the `--davrods-port` | anonymous read-only WebDAV |
+| `--irods-port` | 1247 | iRODS, for iCommands and other iRODS clients |
+
+`./yoda init` prints the ports, and `./yoda up` and `./yoda info` print the addresses with them.
+Nothing listens on the ports you did not choose.
+
+Where they are kept, so you can change them later:
+
+- **Portal and WebDAV:** in the URLs in `config/yoda.yml`, as `host:port` (no port means 443).
+  Yoda itself uses these URLs, for example to show the WebDAV address in the portal and as
+  DavRODS's server name, so the port belongs there. The TLS edge listens on the port in each URL and
+  publishes it on the host. Change a URL and run `./yoda up`: it sees that `yoda.yml` changed and
+  restarts the services that use it.
+
+  ```yaml
+  urls:
+    portal: yoda.example.org:8443
+    davrods: yoda.example.org:8444            # the same host name works, on another port
+    davrods_anonymous: yoda.example.org:8445
+  ```
+
+  Two URLs may share a port only if their host names differ. With one host name and three ports,
+  as above, you need a single DNS name.
+- **iRODS:** `YODA_IRODS_PORT` in `config/ports.env`. Inside the stack iRODS stays on 1247; only
+  the host port changes. Change it and run `./yoda up`.
+
+Things to know:
+
+- iCommands connect to the host port, for example `"irods_port": 11247` in
+  `irods_environment.json`. The portal's *Data transfer* page shows port 1247 whatever you choose:
+  that page is fixed in the upstream portal.
+- Only port 1247 of iRODS is published, not its parallel transfer ports (20000-20199). For files
+  larger than 32 MB, use `iput -N 0` and `iget -N 0` (a single stream over the iRODS port), or WebDAV.
+- With `--oidc`, choose the ports at `./yoda init`: the test identity provider's configuration
+  contains the portal port. To change it later, start over with a fresh `config/`.
+- Ports below 1024 need Docker's default rootful setup, which this guide installs.
+- The earlier `YODA_HTTPS_PORT=8443 ./yoda init` still works: it is the default of `--https-port`.
 
 ### When it does not start
 
 - `./yoda up` reports a service as unhealthy: `./yoda logs provider` shows each startup step
   (`[yoda-provider] ...`), and `./yoda admin check --zone` reports the configuration, secrets and
   zone state.
-- `port is already allocated`: another service uses 443 or 1247. Use `YODA_HTTPS_PORT` for the
-  first; stop the other iRODS server for the second.
+- `port is already allocated`: another service uses one of the ports. Choose other ports (see
+  [Ports](#ports)).
 - The browser shows "502" or "connection refused" right after a start: the portal is still
   starting; wait until `./yoda up` has returned.
 
