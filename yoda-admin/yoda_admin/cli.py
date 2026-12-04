@@ -107,7 +107,13 @@ ANSIBLE_MAP = {
     "async_revision_delay_time": ("ruleset", "async_revision_delay_time"),
 }
 ANSIBLE_SECRETS = {"smtp_password", "datacite_password", "eus_api_secret", "sram_api_key",
-                   "token_database_password", "oidc_client_secret"}
+                   "token_database_password", "oidc_client_secret", "sram_oidc_client_secret",
+                   "irods_password", "irods_database_password"}
+# Ansible names of secrets that are called differently in /etc/yoda/secrets.
+ANSIBLE_SECRET_RENAMES = {"irods_password": "irods_admin_password", "irods_database_password": "icat_db_password"}
+# oidc_<key> group_vars -> portal.oidc.<key> (when oidc_active is true).
+ANSIBLE_OIDC_KEYS = ["client_id", "domains", "always_redirect", "callback_uri", "auth_base_uri", "token_uri",
+                     "userinfo_uri", "jwks_uri", "jwt_issuer", "scopes", "acr_values", "email_field", "login_hint"]
 
 
 def import_ansible(path: str) -> int:
@@ -115,12 +121,18 @@ def import_ansible(path: str) -> int:
         src = yaml.safe_load(fh) or {}
     out: Dict[str, Any] = {"version": cfgmod.CONFIG_VERSION}
     unmapped, secret_names = [], []
+    if src.get("oidc_active") in (True, 1, "true", "yes"):
+        oidc = {key: src[f"oidc_{key}"] for key in ANSIBLE_OIDC_KEYS
+                if f"oidc_{key}" in src and not (isinstance(src[f"oidc_{key}"], str) and "{{" in src[f"oidc_{key}"])}
+        out.setdefault("portal", {})["oidc"] = oidc
     for k, v in src.items():
+        if k == "oidc_active" or (k.startswith("oidc_") and k[5:] in ANSIBLE_OIDC_KEYS):
+            continue
         if isinstance(v, str) and "{{" in v:
             unmapped.append(f"{k} (Jinja expression)")
             continue
         if k in ANSIBLE_SECRETS:
-            secret_names.append(k)
+            secret_names.append(f"{k} -> {ANSIBLE_SECRET_RENAMES[k]}" if k in ANSIBLE_SECRET_RENAMES else k)
             continue
         if k in ANSIBLE_MAP:
             sec, key = ANSIBLE_MAP[k]

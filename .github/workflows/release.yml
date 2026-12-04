@@ -123,13 +123,22 @@ jobs:
           ignore-unfixed: true
           exit-code: '1'
           trivyignores: .trivyignore
+      - name: Scan davrods
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: image
+          image-ref: ${{ env.REGISTRY }}yoda-davrods:${{ needs.meta.outputs.version }}
+          severity: CRITICAL
+          ignore-unfixed: true
+          exit-code: '1'
+          trivyignores: .trivyignore
       - name: Push, sign and attest
         env:
           V: ${{ needs.meta.outputs.version }}
           FULL: ${{ needs.meta.outputs.full }}
           CHANNEL: ${{ needs.meta.outputs.channel }}
         run: |
-          for img in provider portal; do
+          for img in provider portal davrods; do
             src="${REGISTRY}yoda-$img:$V"
             for t in "$V" "$FULL" "$CHANNEL"; do
               docker tag "$src" "${REGISTRY}yoda-$img:$t"
@@ -202,10 +211,17 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           path: out/
           merge-multiple: true
+      - name: Ansible collection yoda.deploy
+        env:
+          V: ${{ needs.meta.outputs.version }}
+        run: |
+          sed -i "s/^version: .*/version: $V/" ansible/galaxy.yml
+          pipx run --spec 'ansible-core>=2.17,<2.18' ansible-galaxy collection build ansible/ --output-path out/
       - name: Checksums
         run: cd out && sha256sum * > SHA256SUMS
       - name: GitHub release

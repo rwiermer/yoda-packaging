@@ -21,7 +21,7 @@
 3. **Upstream watch.** Allow GitHub Actions to create pull requests (Settings > Actions >
    General). Without it the daily watch opens an issue instead.
 
-4. **Images** go to `ghcr.io/<owner>/yoda-provider` and `ghcr.io/<owner>/yoda-portal`. Set the
+4. **Images** go to `ghcr.io/<owner>/yoda-provider`, `ghcr.io/<owner>/yoda-portal` and `ghcr.io/<owner>/yoda-davrods`. Set the
    package visibility in GitHub > Packages when you want them public.
 
 ## A release
