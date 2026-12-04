@@ -221,7 +221,7 @@ jobs:
         run: build/build-images.sh
       - name: Scan images (report only; the release workflow gates on fixable criticals)
         run: |
-          for img in provider portal davrods; do
+          for img in provider portal davrods public datacite-mock; do
             docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy:0.77.0 image \
               --quiet --severity HIGH,CRITICAL --ignore-unfixed --ignorefile /dev/null "yoda-$img:$(. ./versions.env; echo "$YODA_VERSION")" || true
           done
