@@ -35,7 +35,7 @@ services:
     # The iRODS rule language needs more than Docker's default 64 MB of shared memory,
     # or rules fail with RE_UNABLE_TO_READ_SESSION_VAR (same setting as Yoda's dev compose).
     shm_size: 100mb
-    ports: ["1247:1247"]
+    ports: ["${YODA_IRODS_PORT:-1247}:1247"]   # host port: ./yoda init --irods-port
     restart: unless-stopped
 
   jobs:
@@ -99,7 +99,7 @@ services:
       POLICY_FNAME: /etc/anubis/portal.botPolicies.yaml
       ED25519_PRIVATE_KEY_HEX_FILE: /run/secrets/anubis_key
       SERVE_ROBOTS_TXT: "false"
-      REDIRECT_DOMAINS: ${YODA_PORTAL_FQDN:-localhost}
+      REDIRECT_DOMAINS: ${YODA_PORTAL_HOST:-localhost}
     volumes: ["./anubis:/etc/anubis:ro"]
     secrets: [anubis_key]
     read_only: true
@@ -113,7 +113,7 @@ services:
       <<: *anubis-env
       TARGET: http://davrods:8090
       POLICY_FNAME: /etc/anubis/davrods.botPolicies.yaml
-      REDIRECT_DOMAINS: ${YODA_DAVRODS_ANONYMOUS_FQDN:-public.data.localhost}
+      REDIRECT_DOMAINS: ${YODA_DAVRODS_ANONYMOUS_HOST:-public.data.localhost}
     volumes: ["./anubis:/etc/anubis:ro"]
     secrets: [anubis_key]
     read_only: true
@@ -140,8 +140,13 @@ services:
   edge:
     image: caddy:2
     depends_on: [anubis-portal, anubis-davrods, portal, davrods]
-    ports: ["${YODA_HTTPS_PORT:-443}:443"]
-    env_file: [{path: ./config/oidc/edge.env, required: false}]
+    # Caddy listens on the port in each URL (urls: in config/yoda.yml, host[:port], 443 if none)
+    # and the same port is published on the host. ./yoda up sets these from yoda.yml.
+    ports:
+      - "${YODA_PORTAL_PORT:-443}:${YODA_PORTAL_PORT:-443}"
+      - "${YODA_DAVRODS_PORT:-443}:${YODA_DAVRODS_PORT:-443}"
+      - "${YODA_DAVRODS_ANONYMOUS_PORT:-443}:${YODA_DAVRODS_ANONYMOUS_PORT:-443}"
+      - "${YODA_IDP_PORT:-443}:${YODA_IDP_PORT:-443}"
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy:/data
@@ -149,6 +154,7 @@ services:
       YODA_PORTAL_FQDN: ${YODA_PORTAL_FQDN:-localhost}
       YODA_DAVRODS_FQDN: ${YODA_DAVRODS_FQDN:-data.localhost}
       YODA_DAVRODS_ANONYMOUS_FQDN: ${YODA_DAVRODS_ANONYMOUS_FQDN:-public.data.localhost}
+      YODA_IDP_FQDN: ${YODA_IDP_FQDN:-idp.localhost}
     restart: unless-stopped
 
 networks:

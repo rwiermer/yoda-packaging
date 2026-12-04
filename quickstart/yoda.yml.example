@@ -14,10 +14,12 @@ zone:
 database:
   host: db                     # the compose service; password: secrets/icat_db_password
 
+# host[:port]. The quickstart's edge listens on these ports and publishes them on the host
+# (443 when there is no port). Change one, then: ./yoda up
 urls:
-  portal: @DOMAIN@
-  davrods: data.@DOMAIN@
-  davrods_anonymous: public.data.@DOMAIN@
+  portal: @DOMAIN@@PORTAL_PORT@
+  davrods: data.@DOMAIN@@DAVRODS_PORT@
+  davrods_anonymous: public.data.@DOMAIN@@ANONYMOUS_PORT@
   public: public.@DOMAIN@
 
 instance:

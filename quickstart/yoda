@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
-# ./yoda init [--domain portal.example.org] [--oidc]   create config/, secrets and certificates
+# ./yoda init [--domain portal.example.org] [--oidc] [--https-port N] [--davrods-port N]
+#             [--davrods-anonymous-port N] [--irods-port N]
+#                                             create config/, secrets and certificates
 #                                             --oidc: sign-in with a test OIDC provider (Keycloak)
+#                                             ports on the host: docs/quickstart.md, "Ports"
 # ./yoda up [--no-wait] | down | logs | admin <args>   thin wrappers around docker compose; up waits
 #                                             until the stack is healthy and prints how to sign in
 # ./yoda info                                   print the URLs, users and where the passwords are
@@ -13,27 +16,44 @@ self="$PWD/$(basename "$0")"
 # Development mode (./yoda dev up) mounts local source trees over the packaged code; every
 # command below then uses compose.dev.yml too.
 if [ -f config/dev.env ]; then set -a; . config/dev.env; set +a; fi
+# Host port of iRODS (./yoda init --irods-port). The portal and WebDAV ports are in the URLs in
+# config/yoda.yml, the one place Yoda itself reads them from.
+if [ -f config/ports.env ]; then set -a; . config/ports.env; set +a; fi
 VERSION="${YODA_VERSION:-2.1.4}"
 IMG="${YODA_REGISTRY:-}yoda-provider:$VERSION"
 cmd="${1:-help}"; shift || true
 
 need_config() { [ -e config/yoda.yml ] || { echo "no config/ yet: run ./yoda init first"; exit 1; }; }
 url() { awk -v k="$1:" '/^urls:/{u=1; next} /^[^ #]/{u=0} u && $1==k {print $2; exit}' config/yoda.yml; }
-# Where to go once the stack runs. The port comes from the running edge, so it is right whatever
-# YODA_HTTPS_PORT was when the stack started.
+# host[:port] -> host, and -> port (443 when none)
+hostof() { printf '%s' "${1%%:*}"; }
+portof() { case "$1" in *:*) printf '%s' "${1##*:}" ;; *) printf 443 ;; esac; }
+# The edge (Caddy) serves each URL on its own port: it listens on the port in the URL, and Compose
+# publishes that port on the host. URLs may share a port when their host names differ.
+edge_env() {
+  local p d a idp
+  p="$(url portal)"; d="$(url davrods)"; a="$(url davrods_anonymous)"; a="${a:-$d}"
+  idp="$( (. config/oidc/edge.env 2>/dev/null && echo "${YODA_IDP_FQDN:-}") || true)"; idp="${idp:-idp.$(hostof "$p"):$(portof "$p")}"
+  export YODA_PORTAL_FQDN="$p" YODA_DAVRODS_FQDN="$d" YODA_DAVRODS_ANONYMOUS_FQDN="$a" YODA_IDP_FQDN="$idp" \
+    YODA_PORTAL_HOST="$(hostof "$p")" YODA_DAVRODS_ANONYMOUS_HOST="$(hostof "$a")" \
+    YODA_PORTAL_PORT="$(portof "$p")" YODA_DAVRODS_PORT="$(portof "$d")" \
+    YODA_DAVRODS_ANONYMOUS_PORT="$(portof "$a")" YODA_IDP_PORT="$(portof "$idp")"
+  [ "$a" != "$d" ] || { echo "urls.davrods and urls.davrods_anonymous must differ in host name or port"; exit 1; }
+}
+# Every command (compose, logs, dev ...) sees the same ports, so a recreated edge keeps them.
+if [ -e config/yoda.yml ]; then edge_env; fi
+# Where to go once the stack runs, from config/yoda.yml and config/ports.env.
 info() {
-  local port sfx="" st
-  port="$(docker compose port edge 443 2>/dev/null | sed 's/.*://')"
-  if [ -z "$port" ]; then echo "The stack is not running: ./yoda up"; return 1; fi
-  [ "$port" = 443 ] || sfx=":$port"
+  local st
+  if [ -z "$(docker compose ps -q edge 2>/dev/null)" ]; then echo "The stack is not running: ./yoda up"; return 1; fi
   st="$(docker compose ps --format '{{.Service}} {{.Health}}' 2>/dev/null | grep -E '^(db|provider|jobs|portal|davrods) ' | grep -v ' healthy$' || true)"
   echo
   if [ -n "$st" ]; then echo "Still starting: $(echo "$st" | awk '{print $1}' | xargs). Follow with: ./yoda logs provider"; echo; fi
   echo "Yoda is running. The certificate is self-signed, so the browser warns once per address."
-  echo "  Portal:            https://$(url portal)$sfx"
-  echo "  WebDAV:            https://$(url davrods)$sfx  (drive mapping, rclone, Cyberduck, curl)"
-  echo "  Public WebDAV:     https://$(url davrods_anonymous)$sfx  (anonymous, read-only)"
-  echo "  iRODS (iCommands): $(url portal) port 1247, zone $(awk '/^zone:/{z=1; next} z && $1=="name:" {print $2; exit}' config/yoda.yml)"
+  echo "  Portal:            https://$(url portal)"
+  echo "  WebDAV:            https://$(url davrods)  (drive mapping, rclone, Cyberduck, curl)"
+  echo "  Public WebDAV:     https://$(url davrods_anonymous)  (anonymous, read-only)"
+  echo "  iRODS (iCommands): host $(hostof "$(url portal)"), port ${YODA_IRODS_PORT:-1247}, zone $(awk '/^zone:/{z=1; next} z && $1=="name:" {print $2; exit}' config/yoda.yml)"
   echo
   echo "  Sign in as:        rods (administrator)"
   echo "  Its password:      cat config/secrets/irods_admin_password"
@@ -54,10 +74,25 @@ info() {
 case "$cmd" in
 init)
   DOMAIN=localhost; OIDC=
-  while [ $# -gt 0 ]; do case "$1" in --domain) DOMAIN="$2"; shift 2 ;; --oidc) OIDC=1; shift ;; *) echo "unknown option $1"; exit 2 ;; esac; done
+  # YODA_HTTPS_PORT: the earlier way to move the edge off 443, still the default of --https-port.
+  PORT="${YODA_HTTPS_PORT:-443}"; DAV_PORT=; ANON_PORT=; IRODS_PORT=1247
+  isport() { [[ "$2" =~ ^[0-9]+$ ]] && [ "$2" -ge 1 ] && [ "$2" -le 65535 ] || { echo "$1 needs a port number (1-65535), not '$2'"; exit 2; }; }
+  while [ $# -gt 0 ]; do case "$1" in
+    --domain) DOMAIN="$2"; shift 2 ;;
+    --oidc) OIDC=1; shift ;;
+    --https-port) isport "$1" "${2:-}"; PORT="$2"; shift 2 ;;
+    --davrods-port) isport "$1" "${2:-}"; DAV_PORT="$2"; shift 2 ;;
+    --davrods-anonymous-port) isport "$1" "${2:-}"; ANON_PORT="$2"; shift 2 ;;
+    --irods-port) isport "$1" "${2:-}"; IRODS_PORT="$2"; shift 2 ;;
+    *) echo "unknown option $1"; exit 2 ;; esac; done
+  DAV_PORT="${DAV_PORT:-$PORT}"; ANON_PORT="${ANON_PORT:-$DAV_PORT}"
+  sfx() { [ "$1" = 443 ] || printf ':%s' "$1"; }
   if [ -e config/yoda.yml ]; then echo "config/ exists; not overwriting"; exit 1; fi
   mkdir -p config/yoda.d config/secrets config/tls
-  sed "s/@DOMAIN@/$DOMAIN/g" yoda.yml.example > config/yoda.yml
+  sed -e "s/@DOMAIN@/$DOMAIN/g" -e "s/@PORTAL_PORT@/$(sfx "$PORT")/" -e "s/@DAVRODS_PORT@/$(sfx "$DAV_PORT")/" \
+    -e "s/@ANONYMOUS_PORT@/$(sfx "$ANON_PORT")/" yoda.yml.example > config/yoda.yml
+  printf '# Host port of iRODS; the portal and WebDAV ports are in urls: in yoda.yml.\nYODA_IRODS_PORT=%s\n' \
+    "$IRODS_PORT" > config/ports.env
   # Secrets and a private CA for the iRODS TLS link, made with the tools inside the image.
   docker run --rm --entrypoint bash -v "$PWD/config:/etc/yoda" "$IMG" -c '
     set -e
@@ -79,7 +114,7 @@ init)
     chown 1000:1000 /etc/yoda/secrets/anubis_key && chmod 0600 /etc/yoda/secrets/anubis_key'
   if [ -n "$OIDC" ]; then
     # External URLs carry the port when the edge is not on 443.
-    PORT="${YODA_HTTPS_PORT:-443}"; SFX=""; [ "$PORT" = 443 ] || SFX=":$PORT"
+    SFX="$(sfx "$PORT")"
     MAILDOMAIN=yoda.test; IDP="idp.$DOMAIN"
     rnd() { local s; s="$(head -c 48 /dev/urandom | base64 | tr -dc 'A-Za-z0-9')"; printf '%s' "${s:0:32}"; }
     mkdir -p config/oidc
@@ -92,7 +127,7 @@ init)
         -e "s#@CALLBACK@#https://$DOMAIN$SFX/user/callback#" -e "s#@MAILDOMAIN@#$MAILDOMAIN#g" \
       oidc/yoda-realm.json.in > config/oidc/yoda-realm.json
     printf 'KC_HOSTNAME=https://%s\nKC_BOOTSTRAP_ADMIN_PASSWORD=%s\n' "$IDP$SFX" "$(rnd)" > config/oidc/keycloak.env
-    printf 'YODA_IDP_FQDN=%s\n' "$IDP" > config/oidc/edge.env
+    printf 'YODA_IDP_FQDN=%s\n' "$IDP$SFX" > config/oidc/edge.env
     # Keycloak runs as UID 1000 and imports the realm; the portal (UID 10001) reads the client secret.
     chmod 0600 config/oidc/yoda-realm.json config/oidc/keycloak.env config/secrets/oidc_client_secret \
       config/secrets/oidc_test_user_password
@@ -101,18 +136,28 @@ init)
     echo "OIDC: test IdP https://$IDP$SFX, user researcher@$MAILDOMAIN, password in config/secrets/oidc_test_user_password"
   fi
   echo "config/ created for $DOMAIN. Review config/yoda.yml, then: ./yoda up"
+  echo "Host ports: portal $PORT, WebDAV $DAV_PORT, anonymous WebDAV $ANON_PORT, iRODS $IRODS_PORT"
   echo "Admin password (iRODS user rods): config/secrets/irods_admin_password"
   ;;
 up)
   need_config
   wait=(--wait --wait-timeout 600)
   args=(); for a in "$@"; do if [ "$a" = --no-wait ]; then wait=(); else args+=("$a"); fi; done
-  export YODA_PORTAL_FQDN="$(url portal)" YODA_DAVRODS_FQDN="$(url davrods)" YODA_DAVRODS_ANONYMOUS_FQDN="$(url davrods_anonymous)"
   prof=(); [ -d config/oidc ] && prof=(--profile oidc)
   # The portal always mounts this secret; it stays empty without OIDC.
   [ -e config/secrets/oidc_client_secret ] || install -m 0600 /dev/null config/secrets/oidc_client_secret
   if [ ${#wait[@]} -gt 0 ]; then echo "Starting Yoda. The first start bootstraps the zone and takes a minute or two."; fi
+  # Each container renders its configuration from yoda.yml at start, and Compose does not see a
+  # change in a mounted file: restart them when yoda.yml or yoda.d/ changed since the last up.
+  sum="$( { cat config/yoda.yml; cat config/yoda.d/*.yml 2>/dev/null || true; } | cksum)"
+  running="$(docker compose ps -q provider 2>/dev/null)"
   docker compose ${prof[@]+"${prof[@]}"} up -d ${wait[@]+"${wait[@]}"} ${args[@]+"${args[@]}"}
+  if [ -n "$running" ] && [ "$(cat config/.applied 2>/dev/null)" != "$sum" ]; then
+    echo "config/yoda.yml changed: restarting the services that render it"
+    docker compose restart provider jobs portal davrods >/dev/null
+    [ ${#wait[@]} -eq 0 ] || docker compose up -d ${wait[@]+"${wait[@]}"} >/dev/null
+  fi
+  printf '%s\n' "$sum" > config/.applied
   info ;;
 info) need_config; info ;;
 demo)
