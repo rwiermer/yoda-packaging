@@ -22,11 +22,15 @@ portal virtualenv, the TLS edge and the configuration that `yoda-admin` renders 
 ## One-time setup
 
 ```sh
-build/build-packages.sh noble && build/build-images.sh   # or pull the released images (YODA_REGISTRY)
 cd quickstart
-./yoda init                 # config/: yoda.yml, secrets, TLS
+./yoda init --registry ghcr.io/rwiermer --version 2.1.4   # config/: yoda.yml, secrets, TLS; released images
 ./yoda dev up               # clones the pinned ruleset and portal into src/, starts the stack
 ```
+
+Development mode mounts your trees over the released images, so you need no build for the ruleset,
+the portal or `yoda-admin`. To work on what is inside the images (the PAM stack, DavRODS, the
+vendored Python packages), build them instead: `build/build-packages.sh noble && build/build-images.sh`,
+then `./yoda init` without `--registry` ([quickstart.md](quickstart.md#get-the-images)).
 
 `./yoda dev up` clones `yoda-ruleset` and `yoda-portal` at the refs pinned in `versions.env` into
 `quickstart/src/` (git-ignored). If you already have clones, point to them instead:
@@ -199,6 +203,9 @@ build/build-packages.sh noble && build/build-images.sh
 ./yoda dev off                     # the stack now runs your freshly built images
 tests/test-packages.sh noble
 ```
+
+If you started from the released images, first set `YODA_REGISTRY=` (empty) in
+`quickstart/config/images.env`, so `./yoda` uses the images you built rather than the released ones.
 
 **Changes to the ruleset or the portal** belong upstream. Commit on a branch in your clone, push
 it to your fork and open a pull request against `UtrechtUniversity/yoda-ruleset` or `yoda-portal`.
