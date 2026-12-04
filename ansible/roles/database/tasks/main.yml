@@ -23,6 +23,16 @@
 - name: Flush a pending restart
   ansible.builtin.meta: flush_handlers
 
+- name: PostgreSQL accepts connections (a restart above takes a moment)
+  become: true
+  become_user: postgres
+  ansible.builtin.command: pg_isready -q
+  register: _pg_ready
+  retries: 30
+  delay: 2
+  until: _pg_ready.rc == 0
+  changed_when: false
+
 - name: Catalog password (secret icat_db_password)
   ansible.builtin.slurp: {src: /etc/yoda/secrets/icat_db_password}
   register: _icat_secret

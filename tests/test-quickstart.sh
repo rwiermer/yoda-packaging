@@ -60,7 +60,8 @@ echo "PASS anonymous WebDAV lists published data and refuses uploads (HTTP $code
 # Anubis: browsers get a proof-of-work page, AI crawlers are refused, API clients pass (smoke test above).
 ua='Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0'
 "${dav[@]}" -A "$ua" "https://localhost:$port/" | grep -q "not a bot" || fail "Anubis did not challenge a browser on the portal"
-"${dav[@]}" -A "$ua" "https://public.data.localhost:$port/" | grep -q "not a bot" || fail "Anubis did not challenge a browser on public WebDAV"
+r="$("${dav[@]}" -A "$ua" -w '\nHTTP %{http_code}' "https://public.data.localhost:$port/")"
+grep -q "not a bot" <<<"$r" || fail "Anubis did not challenge a browser on public WebDAV: $(tail -c 400 <<<"$r")"
 "${dav[@]}" -A "GPTBot/1.0" "https://localhost:$port/" | grep -q "Oh noes" || fail "Anubis did not refuse an AI crawler"
 code="$("${dav[@]}" -A "$ua" -u "rods:$pw" -o /dev/null -w '%{http_code}' "https://data.localhost:$port/rods/dav-test.bin")"
 [ "$code" = 200 ] || fail "authenticated WebDAV must not be challenged (HTTP $code)"
