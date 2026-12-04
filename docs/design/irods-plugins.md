@@ -1,6 +1,6 @@
 # Plan: custom iRODS plugins (audit AMQP and others)
 
-Status: plan, nothing implemented yet. Covers how a site adds an iRODS plugin that Yoda does not
+Status: plan accepted (section 10), nothing implemented yet. Covers how a site adds an iRODS plugin that Yoda does not
 ship (the audit AMQP rule engine plugin is the worked example) in the quickstart and on Ansible
 hosts, and how it is built, configured, tested and upgraded.
 
@@ -271,7 +271,9 @@ the audit plugin is usually paired with.
    repository.
 6. Resource and authentication plugins (section 8), when a site needs them.
 
-## 10. Decisions to make
+## 10. Decisions (accepted 2026-12-04)
+
+All three recommendations below were accepted.
 
 - **Does yoda-admin own the whole `rule_engines` array?** Recommended: yes. It is the only way
   containers and VMs agree, and it matches "one source per setting". The cost: a site that edited
