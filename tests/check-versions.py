@@ -17,16 +17,15 @@ def expect(where, got, want):
         errors.append(f"{where}: {got} (versions.env: {want})")
 
 
+repo = yaml.safe_load(open(os.path.join(here, "ansible/roles/repository/defaults/main.yml")))
+expect("ansible yoda_irods_version", repo["yoda_irods_version"], env["IRODS_VERSION"])
+expect("ansible yoda_irods_plugin_version", repo["yoda_irods_plugin_version"], env["IRODS_PLUGIN_VERSION"])
 prov = yaml.safe_load(open(os.path.join(here, "ansible/roles/provider/defaults/main.yml")))
-expect("ansible provider yoda_irods_version", prov["yoda_irods_version"], env["IRODS_VERSION"])
-expect("ansible provider yoda_irods_plugin_version", prov["yoda_irods_plugin_version"], env["IRODS_PLUGIN_VERSION"])
 msvc = {m["name"]: m["deb"] for m in prov["yoda_microservices"]}
 if f"-{env['IRODS_UU_MSVC_VERSION']}-" not in msvc["irods-uu-microservices"]:
     errors.append("ansible provider: irods-uu-microservices URL does not match IRODS_UU_MSVC_VERSION")
 if f"_{env['IRODS_SUDO_MSVC_VERSION']}/" not in msvc["irods-sudo-microservices"]:
     errors.append("ansible provider: irods-sudo-microservices URL does not match IRODS_SUDO_MSVC_VERSION")
-dav = yaml.safe_load(open(os.path.join(here, "ansible/roles/davrods/defaults/main.yml")))
-expect("ansible davrods yoda_irods_version", dav["yoda_irods_version"], env["IRODS_VERSION"])
 expect("ansible galaxy.yml version", yaml.safe_load(open(os.path.join(here, "ansible/galaxy.yml")))["version"],
        env["YODA_VERSION"])
 for img in ("provider", "davrods"):

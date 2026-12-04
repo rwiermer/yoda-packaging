@@ -69,15 +69,17 @@ run --check --diff > /tmp/check1.log 2>&1 || { tail -40 /tmp/check1.log; fail "c
 pass "check mode on a converged host: changed=0"
 
 # Drift by hand: a generated file edited, a file mode loosened, a service stopped, a ruleset
-# link removed, a catalog setting dropped.
+# link removed, a catalog setting dropped, a secret made world-readable.
 FLASK=/etc/yoda/generated/portal/flask.cfg RULES=/etc/yoda/generated/ruleset/rules_uu.cfg
 echo "DEBUG = True  # hand edit" >> "$FLASK"
 chmod 0644 "$RULES"
 systemctl stop yoda-davrods
 rm /etc/irods/genquery.py
+chmod 0644 /etc/yoda/secrets/irods_zone_key
 runuser -u postgres -- psql -d postgres -qc 'ALTER DATABASE "ICAT" RESET standard_conforming_strings'
 run --check --diff > /tmp/check2.log 2>&1 || { tail -40 /tmp/check2.log; fail "check mode with drift"; }
-for t in "Generated files match the configuration" "Ruleset hooked into iRODS" "DavRODS service" "Catalog state"; do
+for t in "Generated files match the configuration" "Ruleset hooked into iRODS" "DavRODS service" "Catalog state" \
+         "Generated secrets and the permissions of all secrets"; do
   grep -A1 "TASK \[.*$t" /tmp/check2.log | grep -q '^changed' || { grep -A4 "TASK \[.*$t" /tmp/check2.log; fail "check mode missed drift: $t"; }
 done
 grep -q "hand edit" "$FLASK" && [ "$(stat -c %a "$RULES")" = 644 ] && [ ! -e /etc/irods/genquery.py ] \
@@ -86,7 +88,8 @@ pass "check mode reports the drift ($(changed /tmp/check2.log) changes) and chan
 
 run > /tmp/run3.log 2>&1 || { tail -40 /tmp/run3.log; fail "repair run"; }
 ! grep -q "hand edit" "$FLASK" && [ "$(stat -c %a "$RULES")" = 640 ] && [ -L /etc/irods/genquery.py ] \
-  && systemctl is-active -q yoda-davrods || fail "a run did not repair the drift"
+  && systemctl is-active -q yoda-davrods && [ "$(stat -c %a /etc/yoda/secrets/irods_zone_key)" = 600 ] \
+  || fail "a run did not repair the drift"
 [ "$(runuser -u postgres -- psql -d ICAT -tAc 'SHOW standard_conforming_strings')" = off ] || fail "catalog setting not repaired"
 run --check > /tmp/check3.log 2>&1 && [ "$(changed /tmp/check3.log)" = 0 ] || { tail -30 /tmp/check3.log; fail "drift left after the repair"; }
 pass "a run repairs the drift; check mode is clean again"

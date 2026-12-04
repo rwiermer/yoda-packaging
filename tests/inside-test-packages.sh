@@ -68,7 +68,12 @@ grep -q "PORTAL_TITLE_TEXT = 'Test Portal'" /etc/yoda/generated/portal/flask.cfg
   && pass "yoda.d drop-ins override yoda.yml in every rendered file"
 
 echo "== the portal starts as a non-root service and serves the login page"
-chmod 0711 /etc/yoda/secrets
+# The packages set the secret permissions (yoda-admin secrets init), nothing else does.
+[ "$(stat -c %a /etc/yoda/secrets)" = 711 ] && [ "$(stat -c '%a %G' /etc/yoda/secrets/flask_secret_key)" = "640 yoda-portal" ] \
+  && [ "$(stat -c %a /etc/yoda/secrets/icat_db_password)" = 600 ] \
+  || fail "secret permissions after install: $(stat -c '%n %a %G' /etc/yoda/secrets /etc/yoda/secrets/*)"
+yoda-admin secrets init --check | grep -q "changed: none" || fail "secrets init --check reports changes after install"
+pass "packages set the secret permissions (directory 0711, portal key 0640 yoda-portal, others 0600)"
 su -s /bin/sh yoda-portal -c "YODA_PORTAL_RUN_DIR=/tmp/yoda-portal-run yoda-admin portal run" >/tmp/portal.log 2>&1 &
 for i in $(seq 1 60); do
   code=$(curl -s -o /tmp/login.html -w '%{http_code}' -H 'X-Forwarded-Proto: https' http://127.0.0.1:8080/user/gate || true)

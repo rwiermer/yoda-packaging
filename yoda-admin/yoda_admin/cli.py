@@ -14,7 +14,10 @@ from . import config as cfgmod
 
 
 def installed_components() -> List[str]:
-    return [c for c in ("ruleset", "portal", "davrods", "pam") if os.path.exists(paths.p(f"/usr/share/yoda/{c}/VERSION"))]
+    found = [c for c in ("ruleset", "portal", "davrods", "pam") if os.path.exists(paths.p(f"/usr/share/yoda/{c}/VERSION"))]
+    if "ruleset" in found:
+        found.insert(1, "irods")       # the provider: iRODS settings that come from yoda.yml
+    return found
 
 
 def release_version() -> str:
@@ -44,6 +47,10 @@ ANSIBLE_MAP = {
     "irods_anonymous_account_permit_addresses": ("davrods", "anonymous_client_addresses"),
     "irods_icat_fqdn": ("zone", "host"),
     "irods_icat_port": ("zone", "port"),
+    "irods_database_fqdn": ("database", "host"),
+    "irods_database_port": ("database", "port"),
+    "irods_database_name": ("database", "name"),
+    "irods_database_user": ("database", "user"),
     "irods_default_resc": ("zone", "default_resource"),
     "irods_repl_resc": ("zone", "replication_resources"),
     "resource_research": ("zone", "research_resource"),
@@ -150,7 +157,8 @@ def import_ansible(path: str) -> int:
     print(f"# {len(unmapped)} variable(s) not converted (reference components or derived): "
           + ", ".join(sorted(unmapped)))
     if secret_names:
-        print("# secrets found; write each to /etc/yoda/secrets/<name> (0600): " + ", ".join(sorted(secret_names)))
+        print("# secrets found; set each with `yoda-admin secrets set <name>` (value on stdin): "
+              + ", ".join(sorted(secret_names)))
     return 0
 
 
@@ -163,7 +171,7 @@ def main(argv: List[str] = None) -> int:
     cs = c.add_subparsers(dest="action", required=True)
     cs.add_parser("validate")
     r = cs.add_parser("render")
-    r.add_argument("--component", action="append", choices=["ruleset", "portal", "davrods", "pam"],
+    r.add_argument("--component", action="append", choices=["ruleset", "irods", "portal", "davrods", "pam"],
                    help="default: the installed components")
     r.add_argument("--check", action="store_true",
                    help="write nothing; list the files that differ from the configuration (drift)")
@@ -173,8 +181,12 @@ def main(argv: List[str] = None) -> int:
 
     s = sub.add_parser("secrets", help="manage secret files")
     ss = s.add_subparsers(dest="action", required=True)
-    si = ss.add_parser("init", help="create random values for generated secrets")
+    si = ss.add_parser("init", help="create the missing generated secrets and set the permissions of all")
     si.add_argument("--dir")
+    si.add_argument("--check", action="store_true", help="change nothing; report what would change")
+    sset = ss.add_parser("set", help="write one secret from standard input (never as an argument)")
+    sset.add_argument("name", choices=list(secrets.KNOWN))
+    sset.add_argument("--check", action="store_true", help="change nothing; report whether it differs")
     ss.add_parser("list")
 
     z = sub.add_parser("zone", help="bootstrap and migrate the iRODS zone (run as the iRODS service account)")
@@ -228,9 +240,17 @@ def main(argv: List[str] = None) -> int:
         return 0
 
     if a.cmd == "secrets":
+        # Output ends in "changed: <what>|none", like `config render`.
         if a.action == "init":
-            made = secrets.init(a.dir)
+            made = secrets.init(a.dir, check=a.check)
+            fixed = secrets.permissions(a.dir, check=a.check)
             print("created: " + (", ".join(made) or "nothing (all present)"))
+            if fixed:
+                print("permissions: " + ", ".join(fixed))
+            print("changed: " + (", ".join(made + fixed) or "none"))
+        elif a.action == "set":
+            changed = secrets.set_value(a.name, sys.stdin.read(), check=a.check)
+            print("changed: " + (a.name if changed else "none"))
         else:
             for name, (desc, _g) in secrets.KNOWN.items():
                 where = secrets.path_of(name)

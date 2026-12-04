@@ -3,6 +3,9 @@
 Installs Yoda on Ubuntu 24.04 and EL9 hosts from the yoda-packaging repository. The roles only
 install packages, write `/etc/yoda` and enable services: every Yoda setting is in
 `/etc/yoda/yoda.yml`, rendered and checked by `yoda-admin`, the same as in the containers.
+The roles never write the files `yoda-admin` generates, and they read settings back with
+`yoda-admin config show`, so each setting has one place to change it: see
+[docs/configuration.md](../docs/configuration.md) in yoda-packaging.
 
 | Role | Does |
 |------|------|
@@ -67,9 +70,8 @@ default 3600), also in check mode. iRODS itself stays at `yoda_irods_version`: c
 upgrade iRODS (the server restarts).
 
 **Secrets.** A secret changed in `yoda_secrets` is written, and the services that read it
-restart. Each secret is root-only (0600), or 0640 for the group of the one service that reads it
-(`yoda_secret_groups`). Rotating `icat_db_password` is complete: the database role sets the new
-password on the catalog role and the provider role puts it into `server_config.json`. Rotating
+restart. Who may read which secret is decided by `yoda-admin secrets init`, not by the roles. Rotating `icat_db_password` is complete: the database role sets the new
+password on the catalog role and `yoda-admin config render` puts it into `server_config.json`. Rotating
 `irods_admin_password`, `irods_zone_key` or `irods_negotiation_key` also needs a change inside
 iRODS that the roles do not make yet; change those by hand, then update the inventory.
 

@@ -10,6 +10,7 @@ talks to iRODS; rendering is safe in package postinst and container entrypoints.
 from __future__ import annotations
 
 import grp
+import json
 import os
 import pwd
 import stat
@@ -243,6 +244,76 @@ def _write_file(path: str, content: str, mode: int, group_user: Optional[str] = 
     return True
 
 
+def _put(path: str, data: bytes, mode: int, uid: int, gid: int, dry_run: bool) -> bool:
+    """Write bytes with an exact owner and mode; True if content, mode or owner differ."""
+    try:
+        st = os.stat(path)
+        with open(path, "rb") as fh:
+            same = fh.read() == data
+    except FileNotFoundError:
+        st, same = None, False
+    if same and st is not None and stat.S_IMODE(st.st_mode) == mode and (st.st_uid, st.st_gid) == (uid, gid):
+        return False
+    if dry_run:
+        return True
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix=".tmp-")
+    with os.fdopen(fd, "wb") as fh:
+        fh.write(data)
+    os.chmod(tmp, mode)
+    os.chown(tmp, uid, gid)
+    os.replace(tmp, path)
+    return True
+
+
+IRODS_TLS_FILES = ("provider.crt", "provider.key", "dhparams.pem")
+
+
+def irods_files(full: Dict[str, Any], dry_run: bool = False) -> List[str]:
+    """What the iRODS server takes from yoda.yml and the secrets after its first setup:
+    the TLS files (copied from /etc/yoda/tls, owned by the service account) and the catalog
+    connection in server_config.json (the database section and icat_db_password). Everything
+    else in server_config.json is iRODS's own, written once by setup_irods.py."""
+    try:
+        acct = pwd.getpwnam(full["zone"]["service_account"])
+    except KeyError:
+        return []                                  # no iRODS server on this host
+    uid, gid = acct.pw_uid, acct.pw_gid
+    changed = []
+    src, dst = paths.p("/etc/yoda/tls"), paths.p("/etc/irods/tls")
+    present = [f for f in IRODS_TLS_FILES if os.path.isfile(os.path.join(src, f))]
+    if present:
+        if not os.path.isdir(dst):
+            changed.append(dst)
+            if not dry_run:
+                os.makedirs(dst, mode=0o700)
+                os.chown(dst, uid, gid)
+        for f in present:
+            target = os.path.join(dst, f)
+            if not os.path.isdir(dst):             # dry run: the directory is missing too
+                changed.append(target)
+                continue
+            with open(os.path.join(src, f), "rb") as fh:
+                if _put(target, fh.read(), 0o600, uid, gid, dry_run):
+                    changed.append(target)
+    cfg = paths.p("/etc/irods/server_config.json")
+    pw = secrets.read("icat_db_password")
+    if os.path.isfile(cfg) and pw:
+        with open(cfg) as fh:
+            sc = json.load(fh)
+        db = sc.get("plugin_configuration", {}).get("database")
+        if not isinstance(db, dict) or "technology" not in db:
+            raise ValueError(f"{cfg}: no iRODS 5 catalog settings (plugin_configuration.database)")
+        d = full["database"]
+        want = {"host": d["host"], "port": d["port"], "name": d["name"], "username": d["user"], "password": pw}
+        if any(db.get(k) != v for k, v in want.items()):
+            db.update(want)
+            st = os.stat(cfg)
+            if _put(cfg, (json.dumps(sc, indent=4) + "\n").encode(), stat.S_IMODE(st.st_mode),
+                    st.st_uid, st.st_gid, dry_run):
+                changed.append(cfg)
+    return changed
+
+
 def link_themes(dest: str) -> List[str]:
     """Collect theme directories from the portal, theme packages and /etc/yoda/themes into one
     directory the portal reads (later sources override earlier ones)."""
@@ -269,7 +340,7 @@ def link_themes(dest: str) -> List[str]:
 
 def render_all(raw: Dict[str, Any], components: List[str], version: str,
                dry_run: bool = False) -> List[str]:
-    """Render for the installed components ('ruleset', 'portal', 'davrods', 'pam'). Returns the
+    """Render for the installed components ('ruleset', 'irods', 'portal', 'davrods', 'pam'). Returns the
     changed files; with dry_run, the files that differ from the configuration (drift), unchanged."""
     full = cfgmod.with_defaults(raw)
     changed = []
@@ -289,6 +360,8 @@ def render_all(raw: Dict[str, Any], components: List[str], version: str,
             p = os.path.join(paths.GENERATED, "ruleset", "core.re")
             if _write(p, core_re, 0o644):
                 changed.append(p)
+    if "irods" in components:
+        changed += irods_files(full, dry_run=dry_run)
     if "davrods" in components:
         from . import davrods
         g = davrods.gen_dir()

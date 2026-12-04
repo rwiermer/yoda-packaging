@@ -1,4 +1,2 @@
 # The portal listens on portal.listen (yoda.yml, default 0.0.0.0:8080) for your TLS proxy.
 yoda_portal_state: started
-_portal_secrets: "{{ (yoda_secret_groups | default({'flask_secret_key': 'yoda-portal', 'oidc_client_secret': 'yoda-portal'}))
-                    | dict2items | selectattr('value', 'eq', 'yoda-portal') | map(attribute='key') | list }}"

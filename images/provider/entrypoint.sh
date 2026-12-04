@@ -14,11 +14,9 @@ chown irods:irods /etc/yoda/generated/ruleset/rules_uu.cfg
 # The `irods` PAM service for zone.auth_scheme pam_password (OIDC, data access tokens).
 yoda-admin config render --component pam
 
-# The TLS key is mounted root-only; iRODS runs as irods and needs its own copy.
-install -d -o irods -g irods -m 0700 /etc/irods/tls
-for f in provider.crt provider.key dhparams.pem; do
-  [ -f "/etc/yoda/tls/$f" ] && install -o irods -g irods -m 0600 "/etc/yoda/tls/$f" /etc/irods/tls/
-done
+# The TLS key is mounted root-only; iRODS runs as irods and needs its own copy (the same
+# component keeps the catalog connection in server_config.json in line with yoda.yml).
+yoda-admin config render --component irods
 python3 /usr/lib/yoda/provider/provider-config.py /etc/irods/setup_provider.json
 
 if [ "${YODA_ROLE:-provider}" = jobs ]; then

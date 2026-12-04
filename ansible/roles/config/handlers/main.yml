@@ -1,9 +1,14 @@
 # Only services that are installed and running restart (try-restart; a missing unit is skipped,
 # so this works on hosts with only some of the components). The roles start them the first time.
+# iRODS restarts too when a render changed its own files (server_config.json, /etc/irods/tls).
 - name: yoda restart services
   ansible.builtin.shell: |
-    units=$(for u in yoda-portal yoda-davrods yoda-jobs; do systemctl cat "$u" >/dev/null 2>&1 && echo "$u"; done)
+    svc="yoda-portal yoda-davrods yoda-jobs"
+    case "$RENDERED" in *"/etc/irods/"*) svc="irods $svc" ;; esac
+    units=$(for u in $svc; do systemctl cat "$u" >/dev/null 2>&1 && echo "$u"; done)
     [ -z "$units" ] || systemctl try-restart $units
+  environment:
+    RENDERED: "{{ _render.stdout | default('') }}"
 
 - name: yoda restart all
   ansible.builtin.shell: |

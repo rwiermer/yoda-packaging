@@ -15,7 +15,7 @@ sys.path.insert(0, "/usr/lib/yoda/admin")
 from yoda_admin import config as cfgmod  # noqa: E402
 from yoda_admin import secrets  # noqa: E402
 
-TLS = os.environ.get("YODA_TLS_DIR", "/etc/yoda/tls")          # CA, readable by clients
+TLS = "/etc/yoda/tls"                                          # CA, readable by clients
 TLS_SERVER = "/etc/irods/tls"                                  # key copied here, owned by irods
 
 
@@ -29,15 +29,16 @@ def need(name):
 def main():
     full = cfgmod.with_defaults(cfgmod.load())
     z = full["zone"]
-    host = os.environ.get("YODA_PROVIDER_HOST", z["host"])
+    host = z["host"]
+    dbc = full["database"]
     db = {
         "technology": "postgres",
-        "host": os.environ.get("YODA_DB_HOST", "db"),
-        "name": os.environ.get("YODA_DB_NAME", "ICAT"),
+        "host": dbc["host"],
+        "name": dbc["name"],
         "odbc_driver": "PostgreSQL",
         "password": need("icat_db_password"),
-        "port": int(os.environ.get("YODA_DB_PORT", "5432")),
-        "username": os.environ.get("YODA_DB_USER", "irods"),
+        "port": dbc["port"],
+        "username": dbc["user"],
     }
     env = {
         "irods_client_server_negotiation": "request_server_negotiation",

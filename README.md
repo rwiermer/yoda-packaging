@@ -13,7 +13,7 @@ Status: prototype, packaging Yoda v2.1.4 on iRODS 5.0.2. Design: [Yoda as packag
 | Path | What it is |
 |---|---|
 | `versions.env` | Pinned upstream refs (ruleset, portal, Ansible) and iRODS/plugin versions |
-| `yoda-admin/` | `yoda-admin` CLI: config (`/etc/yoda/yoda.yml` + `yoda.d/` + `YODA__SECTION__KEY`), secrets, zone migrations, jobs, checks |
+| `yoda-admin/` | `yoda-admin` CLI: config (`/etc/yoda/yoda.yml` + `yoda.d/`; where each setting lives: [docs/configuration.md](docs/configuration.md)), secrets, zone migrations, jobs, checks |
 | `pkg/`, `nfpm/` | Package scripts, systemd units and nFPM specs for `yoda-admin`, `yoda-ruleset`, `yoda-portal`, `yoda-davrods`, `yoda-pam` (upstream `davrods` is mirrored into the repository) |
 | `build/` | `build-packages.sh noble|el9` (packages into `dist/`, RPMs signed with `YODA_SIGNING_KEY`), `make-repo.sh` (signed apt and dnf repository), `build-images.sh`, `update-upstream.sh` (show or pin the upstream Yoda release) |
 | `images/` | `yoda-provider` (iRODS 5 + ruleset + PAM stack; also the `jobs` role), `yoda-portal` (non-root, mod_wsgi-express), `yoda-davrods` (non-root, read-only) |

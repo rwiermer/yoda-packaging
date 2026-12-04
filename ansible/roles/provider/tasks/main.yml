@@ -10,7 +10,7 @@
     fail_msg: >-
       zone.host is {{ _host }}, but this host is {{ ansible_facts['fqdn'] }}. Set zone.host to the
       provider's own name (or yoda_provider_check_host: false if a DNS alias is intended).
-  vars: {_host: "{{ (yoda_config.zone | default({})).host | default('localhost') }}"}
+  vars: {_host: "{{ yoda_effective.zone.host }}"}
   when: yoda_provider_check_host | default(true)
 
 - name: iRODS service group
@@ -25,13 +25,13 @@
     create_home: false
     shell: /bin/bash
 
+# Now that the account exists: the secrets it reads become readable for its group (yoda-admin
+# decides which; see the config role).
 - name: Secrets the iRODS service account reads
-  ansible.builtin.file:
-    path: "/etc/yoda/secrets/{{ item }}"
-    group: irods
-    mode: "0640"
-  loop: "{{ (yoda_secret_groups | default({'token_database_password': 'irods'})) | dict2items
-            | selectattr('value', 'eq', 'irods') | map(attribute='key') | list }}"
+  ansible.builtin.command: yoda-admin secrets init{{ ' --check' if ansible_check_mode else '' }}
+  check_mode: false
+  register: _secrets_irods
+  changed_when: "'changed: none' not in _secrets_irods.stdout"
 
 - name: iRODS server, client and plugins (pinned)
   ansible.builtin.package:
@@ -112,18 +112,13 @@
   register: _ruleset_pkg
   notify: [restart irods, restart yoda-jobs]
 
-- name: TLS directory of the server
-  ansible.builtin.file: {path: /etc/irods/tls, state: directory, owner: irods, group: irods, mode: "0700"}
-
-- name: TLS certificate, key and DH parameters for the server
-  ansible.builtin.copy:
-    src: "/etc/yoda/tls/{{ item }}"
-    dest: "/etc/irods/tls/{{ item }}"
-    remote_src: true
-    owner: irods
-    group: irods
-    mode: "0600"
-  loop: [provider.crt, provider.key, dhparams.pem]
+# iRODS's TLS files and catalog connection come from /etc/yoda through yoda-admin (the config
+# role renders them on every run; on a first install the service account did not exist then).
+- name: iRODS settings from yoda.yml (TLS files, catalog connection)
+  ansible.builtin.command: yoda-admin config render --component irods{{ ' --check' if ansible_check_mode else '' }}
+  check_mode: false
+  register: _render_irods
+  changed_when: "'changed: none' not in _render_irods.stdout"
   notify: restart irods
 
 - name: Is iRODS set up?
@@ -133,13 +128,8 @@
 - name: First-time iRODS setup from yoda.yml and the secrets
   when: not _server_config.stat.exists
   block:
-    - name: setup_irods.py input
+    - name: setup_irods.py input (from yoda.yml and the secrets)
       ansible.builtin.command: /usr/lib/yoda/provider/provider-config.py /etc/irods/setup_provider.json
-      environment:
-        YODA_DB_HOST: "{{ yoda_db_host }}"
-        YODA_DB_PORT: "{{ yoda_db_port }}"
-        YODA_DB_NAME: "{{ yoda_db_name }}"
-        YODA_DB_USER: "{{ yoda_db_user }}"
 
     # Its last step, a put/get test right after a server restart, can race the restart; the
     # setup is complete by then, and the zone is checked below once systemd runs the server.
@@ -154,43 +144,6 @@
   always:
     - name: Remove the setup input (holds secrets)
       ansible.builtin.file: {path: /etc/irods/setup_provider.json, state: absent}
-
-# setup_irods.py wrote the catalog password into server_config.json once; after a rotation of
-# the icat_db_password secret (the database role sets it on the role) the server needs the new
-# one. Read from the secret file by the script itself: never on a command line or in a log.
-- name: Catalog password in server_config.json matches the secret
-  ansible.builtin.command:
-    argv: [/usr/bin/python3, -c, "{{ _sync_db_password }}", "{{ 'check' if ansible_check_mode else 'apply' }}"]
-  vars:
-    _sync_db_password: |
-      import json, os, sys
-      cfg = "/etc/irods/server_config.json"
-      with open("/etc/yoda/secrets/icat_db_password") as fh:
-          pw = fh.read().strip()
-      with open(cfg) as fh:
-          c = json.load(fh)
-      db = c["plugin_configuration"]["database"]
-      # iRODS 5: {"technology": "postgres", "password": ...}; iRODS 4.3: {"postgres": {"db_password": ...}}
-      slots = [(db, "password")] if "password" in db else \
-              [(v, "db_password") for v in db.values() if isinstance(v, dict) and "db_password" in v]
-      if not slots:
-          sys.exit("no catalog password in " + cfg)
-      if any(d[k] != pw for d, k in slots):
-          print("changed")
-          if sys.argv[1] == "apply":
-              for d, k in slots:
-                  d[k] = pw
-              st = os.stat(cfg)
-              tmp = cfg + ".tmp"
-              fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, st.st_mode & 0o777)
-              with os.fdopen(fd, "w") as fh:
-                  json.dump(c, fh, indent=4)
-              os.chown(tmp, st.st_uid, st.st_gid)
-              os.replace(tmp, cfg)
-  check_mode: false
-  register: _db_pw
-  changed_when: "'changed' in _db_pw.stdout"
-  notify: restart irods
 
 - name: Ruleset hooked into iRODS (links, rule bases, exec scripts)
   ansible.builtin.command: /usr/sbin/yoda-ruleset-enable{{ ' --check' if ansible_check_mode else '' }}
@@ -213,7 +166,7 @@
   when: not ansible_check_mode    # a check does not start a stopped server
   ansible.builtin.command: runuser -u irods -- ils /{{ _zone_name }}
   args: {chdir: /}
-  vars: {_zone_name: "{{ (yoda_config.zone | default({})).name | default('tempZone') }}"}
+  vars: {_zone_name: "{{ yoda_effective.zone.name }}"}
   register: _ils
   retries: 30
   delay: 2

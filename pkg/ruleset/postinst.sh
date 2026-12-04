@@ -2,6 +2,8 @@
 set -e
 install -d -o irods -g irods -m 0750 /var/lib/yoda/ruleset /var/lib/yoda/ruleset/pregenerated /var/log/yoda/jobs 2>/dev/null \
   || install -d -m 0750 /var/lib/yoda/ruleset /var/lib/yoda/ruleset/pregenerated /var/log/yoda/jobs
+# The service account reads token_database_password (once the iRODS account exists).
+/usr/bin/yoda-admin secrets init >/dev/null
 if /usr/bin/yoda-admin config validate >/dev/null; then
   /usr/bin/yoda-admin config render --component ruleset
 else
