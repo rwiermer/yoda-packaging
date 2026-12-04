@@ -1,0 +1,7 @@
+# Pins the SSH keys of publication both ways: the provider's key (yoda-admin publication pubkey)
+# goes into public.inbox_authorized_keys, the inbox's host key (yoda-admin publication hostkey)
+# into publication.public_host_key. Run it on the provider and the public host(s) in one play;
+# it writes /etc/yoda/yoda.d/60-publication-keys.yml on each. Set the two keys in yoda_config
+# yourself and leave this role out to pin them by hand.
+yoda_publication_provider: "{{ groups['yoda'][0] if 'yoda' in groups else inventory_hostname }}"
+yoda_publication_public: "{{ groups['yoda_public'][0] if groups.get('yoda_public') else yoda_publication_provider }}"

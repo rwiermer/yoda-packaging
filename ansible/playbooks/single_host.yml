@@ -1,4 +1,5 @@
-# Yoda on one host: catalog database, iRODS provider, portal and DavRODS, from packages.
+# Yoda on one host: catalog database, iRODS provider, portal and DavRODS, from packages; with
+# publication.enabled also the public host (landing pages, OAI-PMH, SSH inbox) on the same host.
 # ansible-playbook -i inventory yoda.deploy.single_host -e @site.yml
 # Put a TLS proxy in front (reference: quickstart/Caddyfile with Anubis).
 - name: Yoda on a single host
@@ -12,3 +13,7 @@
     - yoda.deploy.provider
     - yoda.deploy.portal
     - yoda.deploy.davrods
+    - role: yoda.deploy.public
+      when: yoda_effective.publication.enabled and (yoda_local_public | default(true))
+    - role: yoda.deploy.publication_keys
+      when: yoda_effective.publication.enabled and (yoda_local_public | default(true))

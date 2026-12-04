@@ -1,0 +1,36 @@
+- name: The provider's publication key
+  ansible.builtin.command: yoda-admin publication pubkey
+  delegate_to: "{{ yoda_publication_provider }}"
+  run_once: true
+  check_mode: false
+  changed_when: false
+  register: _pub_key
+
+- name: The inbox host key of the public host
+  ansible.builtin.command: yoda-admin publication hostkey
+  delegate_to: "{{ yoda_publication_public }}"
+  run_once: true
+  check_mode: false
+  changed_when: false
+  register: _host_key
+
+# Not marked as managed by yoda.deploy.config, so its clean-up of obsolete drop-ins leaves it.
+- name: Both keys pinned (drop-in)
+  ansible.builtin.copy:
+    dest: /etc/yoda/yoda.d/60-publication-keys.yml
+    content: |
+      # Written by yoda.deploy.publication_keys: the SSH keys of publication, pinned both ways.
+      {{ _keys | to_nice_yaml(indent=2, sort_keys=false) }}
+    mode: "0644"
+  vars:
+    _keys:
+      publication: {public_host_key: "{{ _host_key.stdout | trim }}"}
+      public: {inbox_authorized_keys: ["{{ _pub_key.stdout | trim }}"]}
+  register: _keys_dropin
+
+- name: Generated files with the pinned keys (known_hosts, inbox authorized_keys)
+  ansible.builtin.command: yoda-admin config render{{ ' --check' if ansible_check_mode else '' }}
+  check_mode: false
+  register: _render_keys
+  changed_when: "'changed: none' not in _render_keys.stdout"
+  notify: yoda restart services

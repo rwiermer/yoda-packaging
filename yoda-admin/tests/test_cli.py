@@ -74,3 +74,53 @@ def test_check_reports_version_skew_and_missing_secret(root, capsys):
     assert check.report(list(check.checks({}, False, False)), as_json=True) != 0
     doc = json.loads(capsys.readouterr().out)
     assert {r["check"] for r in doc["results"]} >= {"config", "versions", "secrets.permissions"}
+
+
+def test_import_ansible_publication(tmp_path, capsys):
+    import base64
+    pub = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGl1YmxpY2F0aW9uLXRlc3Qta2V5LWZvci15b2Rh provider"
+    gv = tmp_path / "group_vars.yml"
+    gv.write_text(yaml.safe_dump({
+        "datacite_rest_api_url": "api.test.datacite.org", "datacite_username": "UU.YODA",
+        "datacite_publisher": "UU", "datacite_tls_verify": 1, "datacite_prefix": "10.80000",
+        "yoda_public_host": "combined.yoda.test", "landingpage_theme": "vu",
+        "upload_priv_key": base64.b64encode(b"private").decode(),
+        "upload_pub_key": base64.b64encode(pub.encode()).decode(),
+    }))
+    assert cli.import_ansible(str(gv)) == 0
+    out = capsys.readouterr().out
+    doc = yaml.safe_load(out)
+    assert doc["datacite"] == {"url": "https://api.test.datacite.org", "username": "UU.YODA",
+                               "publisher": "UU", "tls_verify": True}
+    assert doc["publication"] == {"public_host": "combined.yoda.test", "enabled": True}
+    assert doc["public"] == {"landingpage_theme": "vu", "inbox_authorized_keys": [pub]}
+    assert "upload_priv_key -> publication_ssh_key" in out
+    from yoda_admin import config as cfgmod
+    assert cfgmod.validate(doc, None) == []
+
+
+def test_publication_pubkey_command(root, capsys):
+    from yoda_admin import secrets
+    assert cli.main(["publication", "pubkey"]) == 1
+    secrets.init()
+    capsys.readouterr()
+    assert cli.main(["publication", "pubkey"]) == 0
+    assert capsys.readouterr().out.startswith("ssh-ed25519 ")
+    assert cli.main(["publication", "hostkey"]) == 0
+
+
+def test_publication_hostkey_prefers_system_sshd_on_packages(root, capsys):
+    """With the inbox drop-in of the packages, the system sshd's key is the one to pin."""
+    import os
+    from yoda_admin import public, secrets, paths
+    secrets.init()
+    os.makedirs(paths.p("/etc/ssh/sshd_config.d"), exist_ok=True)
+    with open(paths.p("/etc/ssh/ssh_host_ed25519_key.pub"), "w") as fh:
+        fh.write("ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAISYSTEM root@host\n")
+    capsys.readouterr()
+    assert cli.main(["publication", "hostkey"]) == 0
+    assert "SYSTEM" not in capsys.readouterr().out          # container: the secret
+    with open(paths.p(public.SSHD_DROPIN), "w") as fh:
+        fh.write("Match User inbox\n")
+    assert cli.main(["publication", "hostkey"]) == 0
+    assert capsys.readouterr().out.strip() == "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAISYSTEM"

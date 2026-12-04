@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import base64
 import json
 import os
 import sys
@@ -9,24 +10,34 @@ from typing import Any, Dict, List
 
 import yaml
 
-from . import __version__, check, davrods, jobs, paths, portal, render, secrets, zone
+from . import __version__, check, davrods, jobs, paths, portal, public, render, secrets, zone
 from . import config as cfgmod
 
 
 def installed_components() -> List[str]:
-    found = [c for c in ("ruleset", "portal", "davrods", "pam") if os.path.exists(paths.p(f"/usr/share/yoda/{c}/VERSION"))]
+    found = [c for c in ("ruleset", "portal", "davrods", "pam", "public")
+             if os.path.exists(paths.p(f"/usr/share/yoda/{c}/VERSION"))]
     if "ruleset" in found:
         found.insert(1, "irods")       # the provider: iRODS settings that come from yoda.yml
     return found
 
 
 def release_version() -> str:
-    for c in ("ruleset", "portal", "davrods", "pam", "admin"):
+    for c in ("ruleset", "portal", "davrods", "pam", "public", "admin"):
         f = paths.p(f"/usr/share/yoda/{c}/VERSION")
         if os.path.exists(f):
             with open(f) as fh:
                 return fh.read().strip()
     return "unknown"
+
+
+def _system_host_key() -> str:
+    """The host's own ed25519 host key: the packaged inbox uses the system sshd."""
+    f = paths.p("/etc/ssh/ssh_host_ed25519_key.pub")
+    if os.path.exists(f):
+        with open(f) as fh:
+            return " ".join(fh.read().split()[:2])
+    return ""
 
 
 def _load(args) -> Dict[str, Any]:
@@ -101,8 +112,11 @@ ANSIBLE_MAP = {
     "notifications_reply_to": ("ruleset", "notifications_reply_to"),
     "smtp_server": ("ruleset", "smtp_server"),
     "smtp_username": ("ruleset", "smtp_username"),
-    "datacite_username": ("ruleset", "datacite_username"),
-    "datacite_publisher": ("ruleset", "datacite_publisher"),
+    "datacite_username": ("datacite", "username"),
+    "datacite_publisher": ("datacite", "publisher"),
+    "datacite_tls_verify": ("datacite", "tls_verify"),
+    "yoda_public_host": ("publication", "public_host"),
+    "landingpage_theme": ("public", "landingpage_theme"),
     "revision_strategy": ("jobs", "revision_strategy"),
     "async_replication_batch_size": ("jobs", "replication_batch_size"),
     "async_revision_batch_size": ("jobs", "revision_batch_size"),
@@ -138,6 +152,23 @@ def import_ansible(path: str) -> int:
         if isinstance(v, str) and "{{" in v:
             unmapped.append(f"{k} (Jinja expression)")
             continue
+        if k == "datacite_rest_api_url":
+            # The playbook's template adds the scheme.
+            out.setdefault("datacite", {})["url"] = v if "://" in str(v) else f"https://{v}"
+            continue
+        if k == "upload_priv_key":
+            # Base64 of the provider's private key: secret publication_ssh_key (decode it first).
+            secret_names.append("upload_priv_key -> publication_ssh_key (base64-decode the value)")
+            out.setdefault("publication", {})["enabled"] = True
+            continue
+        if k == "upload_pub_key":
+            try:
+                key = base64.b64decode(str(v)).decode().strip()
+            except (ValueError, UnicodeDecodeError):
+                unmapped.append(f"{k} (not base64)")
+                continue
+            out.setdefault("public", {})["inbox_authorized_keys"] = [key]
+            continue
         if k in ANSIBLE_SECRETS:
             secret_names.append(f"{k} -> {ANSIBLE_SECRET_RENAMES[k]}" if k in ANSIBLE_SECRET_RENAMES else k)
             continue
@@ -145,7 +176,7 @@ def import_ansible(path: str) -> int:
             sec, key = ANSIBLE_MAP[k]
             if k == "irods_repl_resc" and isinstance(v, str):
                 v = [v]
-            if k.startswith("enable_") or k == "send_notifications":
+            if k.startswith("enable_") or k in ("send_notifications", "datacite_tls_verify"):
                 v = bool(int(v)) if not isinstance(v, bool) else v
             if sec is None:
                 out[key] = v
@@ -171,7 +202,7 @@ def main(argv: List[str] = None) -> int:
     cs = c.add_subparsers(dest="action", required=True)
     cs.add_parser("validate")
     r = cs.add_parser("render")
-    r.add_argument("--component", action="append", choices=["ruleset", "irods", "portal", "davrods", "pam"],
+    r.add_argument("--component", action="append", choices=["ruleset", "irods", "portal", "davrods", "pam", "public"],
                    help="default: the installed components")
     r.add_argument("--check", action="store_true",
                    help="write nothing; list the files that differ from the configuration (drift)")
@@ -216,9 +247,25 @@ def main(argv: List[str] = None) -> int:
     dvs.add_parser("run")
     dvs.add_parser("command", help="print the command `run` would execute")
 
+    pb = sub.add_parser("publication", help="keys that connect the provider and the public host")
+    pbs = pb.add_subparsers(dest="action", required=True)
+    pbs.add_parser("pubkey", help="the provider's public key, for public.inbox_authorized_keys on the public host")
+    pbs.add_parser("hostkey", help="the inbox host key, for publication.public_host_key on the provider")
+
+    pu = sub.add_parser("public", help="run the public host's services (systemd units and container roles)")
+    pus = pu.add_subparsers(dest="action", required=True)
+    pus.add_parser("run", help="moai (OAI-PMH) and the landing pages")
+    ph = pus.add_parser("harvest", help="load new metadata into moai (update_moai)")
+    ph.add_argument("--loop", type=int, metavar="SECS", help="repeat every SECS seconds (containers)")
+    pin = pus.add_parser("inbox", help="sshd for the inbox account, as that user (containers)")
+    pin.add_argument("--port", type=int, default=2222)
+    pus.add_parser("command", help="print the command `run` would execute")
+
     ch = sub.add_parser("check", help="conformance and health report")
     ch.add_argument("--zone", action="store_true", help="also query the zone version")
     ch.add_argument("--http", action="store_true", help="also probe the public portal URL")
+    ch.add_argument("--publication", action="store_true",
+                    help="also check DataCite, the SSH inbox and the public web server (network)")
     ch.add_argument("--json", action="store_true")
 
     a = ap.parse_args(argv)
@@ -324,7 +371,41 @@ def main(argv: List[str] = None) -> int:
         davrods.run()
         return 0
 
+    if a.cmd == "publication":
+        if a.action == "pubkey":
+            key = secrets.ssh_public_key("publication_ssh_key")
+            what = "publication_ssh_key"
+        else:
+            # Packages: the system sshd serves the inbox (its drop-in is there), so its host key
+            # counts. The container's inbox runs its own sshd with public_inbox_host_key.
+            if os.path.exists(paths.p(public.SSHD_DROPIN)):
+                key = _system_host_key()
+            else:
+                key = secrets.ssh_public_key("public_inbox_host_key") or _system_host_key()
+            what = "public_inbox_host_key (or /etc/ssh/ssh_host_ed25519_key.pub)"
+        if not key:
+            print(f"no {what} on this host: run `yoda-admin secrets init`", file=sys.stderr)
+            return 1
+        print(key)
+        return 0
+
+    if a.cmd == "public":
+        raw = _load(a)
+        full = cfgmod.with_defaults(raw)
+        if a.action == "command":
+            print(" ".join(public.web_command(full)))
+            return 0
+        if os.access(public.gen_dir(), os.W_OK) or os.access(paths.GENERATED, os.W_OK):
+            render.render_all(raw, ["public"], release_version())
+        if a.action == "run":
+            cmd = public.web_command(full)
+            os.execv(cmd[0], cmd)
+        if a.action == "harvest":
+            return public.harvest(a.loop)
+        public.inbox_run(full, a.port)
+        return 0
+
     if a.cmd == "check":
         raw = cfgmod.load(paths.ETC)
-        return check.report(check.checks(raw, a.zone, a.http), a.json)
+        return check.report(check.checks(raw, a.zone, a.http, a.publication), a.json)
     return 2

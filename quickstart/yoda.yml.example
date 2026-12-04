@@ -20,7 +20,7 @@ urls:
   portal: @DOMAIN@@PORTAL_PORT@
   davrods: data.@DOMAIN@@DAVRODS_PORT@
   davrods_anonymous: public.data.@DOMAIN@@ANONYMOUS_PORT@
-  public: public.@DOMAIN@
+  public: public.@DOMAIN@@PUBLIC_PORT@    # landing pages and OAI-PMH (publication)
 
 instance:
   name: quickstart

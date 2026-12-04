@@ -2,7 +2,7 @@
 # (they require each other's exact release), then restart what runs them. With false, runs
 # only enforce the configuration and install what is missing.
 yoda_update: true
-yoda_packages: [yoda-admin, yoda-ruleset, yoda-pam, yoda-portal, yoda-davrods, davrods]
+yoda_packages: [yoda-admin, yoda-ruleset, yoda-pam, yoda-portal, yoda-davrods, davrods, yoda-public]
 # /etc/yoda/yoda.yml as a dict (see `yoda-admin config show` for every key and default).
 yoda_config: {}
 # Drop-ins in /etc/yoda/yoda.d: file name (without .yml) -> dict. They override yoda.yml.

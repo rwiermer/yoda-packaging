@@ -1,0 +1,4 @@
+# The public host: landing pages and OAI-PMH (yoda-moai, HTTP on public.listen behind your TLS
+# proxy) and the SSH inbox the provider publishes to (the system sshd, user inbox).
+# Firewall: open SSH (public.ssh port 22, or publication.public_ssh_port) to the provider only.
+yoda_public_firewall: true

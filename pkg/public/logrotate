@@ -1,0 +1,11 @@
+# moai writes moai.log in its working directory and never rotates it.
+/var/lib/yoda/public/moai.log {
+    weekly
+    missingok
+    rotate 4
+    compress
+    delaycompress
+    notifempty
+    copytruncate
+    su yoda-moai yoda-moai
+}
