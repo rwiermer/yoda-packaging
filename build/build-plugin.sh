@@ -51,7 +51,7 @@ $DOCKER run --rm -e TARGET="$TARGET" -e IRODS_VERSION="$IRODS_VERSION" -e DEPS="
     [ ! -f /build/ca.crt ] || { cp /build/ca.crt /etc/pki/ca-trust/source/anchors/build.crt; update-ca-trust; }
     dnf -q -y install epel-release dnf-plugins-core >/dev/null && dnf config-manager --set-enabled crb
     rpm --import https://packages.irods.org/irods-signing-key.asc
-    printf "[renci-irods]\nname=iRODS\nbaseurl=https://packages.irods.org/yum/pool/el9/\\$basearch\ngpgcheck=1\ngpgkey=https://packages.irods.org/irods-signing-key.asc\n" \
+    printf "[renci-irods]\nname=iRODS\nbaseurl=https://packages.irods.org/yum/pool/el9/x86_64\ngpgcheck=1\ngpgkey=https://packages.irods.org/irods-signing-key.asc\n" \
       > /etc/yum.repos.d/renci-irods.repo
     dnf -q -y install cmake ninja-build rpm-build gcc-c++ file \
       "irods-devel-$V-0.el9" "irods-runtime-$V-0.el9" "irods-server-$V-0.el9" $DEPS >/dev/null
