@@ -51,3 +51,9 @@
 		}
 	}
 }
+
+# Test identity provider (./yoda init --oidc). Unused otherwise.
+{$YODA_IDP_FQDN:idp.localhost} {
+	import tls_edge
+	reverse_proxy keycloak:8080
+}

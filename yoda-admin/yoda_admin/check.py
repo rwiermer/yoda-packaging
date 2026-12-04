@@ -40,11 +40,12 @@ def checks(raw: Dict[str, Any], with_zone: bool, with_http: bool) -> List[Result
     need = ["flask_secret_key"] if _installed("portal") else []
     if full["features"]["tokens"]:
         need.append("token_database_password")
-    missing = [n for n in need if secrets.read(n) is None]
+    # Presence only: the secret may not be readable by the user running the check (e.g. irods).
+    missing = [n for n in need if secrets.path_of(n) is None]
     out.append(("secrets.present", "fail" if missing else "ok",
                 ("missing: " + ", ".join(missing)) if missing else "required secrets present"))
 
-    versions = {c: _installed(c) for c in ("ruleset", "portal", "davrods", "admin")}
+    versions = {c: _installed(c) for c in ("ruleset", "portal", "davrods", "pam", "admin")}
     present = {c: v for c, v in versions.items() if v}
     distinct = {v.split("-")[0] for v in present.values()}
     out.append(("versions", "ok" if len(distinct) <= 1 else "fail",

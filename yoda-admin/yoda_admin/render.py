@@ -66,6 +66,9 @@ def ruleset_values(full: Dict[str, Any]) -> Dict[str, Any]:
         v["enable_inactivity_notification"] = True
     if f["tokens"]:
         v["token_database"] = os.path.join(paths.RULESET_VAR, "accesstokens.db")
+        v["token_length"] = str(full["portal"]["token_length"])
+        v["token_lifetime"] = str(full["portal"]["token_lifetime"])
+        v["token_expiration_notification"] = str(full["portal"]["token_expiration_notification"])
     v.update(full.get("ruleset") or {})
     for name in ("smtp_password", "datacite_password", "eus_api_secret", "sram_api_key",
                  "token_database_password"):
@@ -150,7 +153,8 @@ def flask_cfg(full: Dict[str, Any], version: str) -> str:
     oidc = po.get("oidc") or {}
     out.append(f"OIDC_ENABLED = {r(bool(oidc))}")
     if oidc:
-        cb = f"https://{u['portal']}/user/callback"
+        # Override when the portal is not on port 443 (e.g. the quickstart on a test port).
+        cb = oidc.get("callback_uri") or f"https://{u['portal']}/user/callback"
         scopes = oidc.get("scopes", "openid")
         acr = oidc.get("acr_values", "")
         base = oidc.get("auth_base_uri", "")

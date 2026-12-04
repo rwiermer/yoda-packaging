@@ -46,3 +46,12 @@ def test_render_writes_pam_files(root):
     assert pf in changed and "oidc.py" in open(pf).read()
     assert oct(os.stat(pf).st_mode & 0o777) == "0o644"
     assert render.render_all({"portal": {"oidc": OIDC}}, ["pam"], "1") == []
+
+
+def test_oidc_callback_uri_default_and_override():
+    cfg = render.flask_cfg(cfgmod.with_defaults({"urls": {"portal": "p.example.org"}, "portal": {"oidc": OIDC}}), "1")
+    assert "OIDC_CALLBACK_URI = 'https://p.example.org/user/callback'" in cfg
+    o = dict(OIDC, callback_uri="https://localhost:8443/user/callback")
+    cfg = render.flask_cfg(cfgmod.with_defaults({"portal": {"oidc": o}}), "1")
+    assert "OIDC_CALLBACK_URI = 'https://localhost:8443/user/callback'" in cfg
+    assert "redirect_uri=https://localhost:8443/user/callback" in cfg

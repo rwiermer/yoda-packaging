@@ -1,0 +1,25 @@
+# OIDC sign-in with the quickstart's test identity provider (Keycloak, compose profile oidc).
+# For your own IdP: keep this shape, point the URIs at it, put the client secret in
+# config/secrets/oidc_client_secret, and remove the keycloak service.
+zone:
+  auth_scheme: pam_password        # the portal signs users in to iRODS with their OIDC token (PAM)
+
+features:
+  tokens: true                     # data access tokens: how OIDC users use WebDAV and iCommands
+
+portal:
+  session_cookie_samesite: Lax     # the IdP is on another site; its redirect back must carry the session
+  oidc:
+    client_id: yoda-portal
+    domains: ["@MAILDOMAIN@"]     # users with these e-mail domains sign in with OIDC
+    callback_uri: https://@PORTAL@/user/callback
+    auth_base_uri: https://@IDP@/realms/yoda/protocol/openid-connect/auth
+    jwt_issuer: https://@IDP@/realms/yoda
+    # Back channel: the portal and the provider talk to Keycloak directly.
+    token_uri: http://keycloak:8080/realms/yoda/protocol/openid-connect/token
+    userinfo_uri: http://keycloak:8080/realms/yoda/protocol/openid-connect/userinfo
+    jwks_uri: http://keycloak:8080/realms/yoda/protocol/openid-connect/certs
+    scopes: openid email profile
+
+davrods:
+  auth_scheme: PAM                 # WebDAV with data access tokens

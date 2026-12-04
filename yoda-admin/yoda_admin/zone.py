@@ -14,6 +14,7 @@ from __future__ import annotations
 import os
 import socket
 import subprocess
+import sys
 import time
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
@@ -255,6 +256,33 @@ def s_grid_config(c: Ctx) -> None:
         c.changed.append(f"grid configuration authentication.password_min_time={want}")
 
 
+# The schema of tools/setup_tokens.sh, created with the ruleset's vendored sqlcipher3 so the
+# provider needs no sqlcipher command line tool (EPEL on EL9).
+_TOKEN_SCHEMA = ("CREATE TABLE IF NOT EXISTS tokens (user TEXT NOT NULL, label TEXT NOT NULL, token TEXT NOT NULL, "
+                 "gen_time INTEGER, exp_time INTEGER, UNIQUE (user, label) ON CONFLICT ABORT)")
+_TOKEN_SCRIPT = """
+import sys
+sys.path.insert(0, sys.argv[2])
+from sqlcipher3 import dbapi2 as sqlite3
+pw = sys.stdin.readline().rstrip("\\n")
+conn = sqlite3.connect(sys.argv[1])
+conn.execute("PRAGMA key='" + pw.replace("'", "''") + "'")
+conn.execute(sys.argv[3])
+conn.commit()
+conn.close()
+"""
+
+
+def _create_token_db(db: str, pw: str) -> None:
+    os.makedirs(os.path.dirname(db), exist_ok=True)
+    site = paths.p("/usr/lib/yoda/ruleset/site-packages")
+    p = subprocess.run([sys.executable, "-c", _TOKEN_SCRIPT, db, site, _TOKEN_SCHEMA], input=pw + "\n",
+                       text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    if p.returncode != 0:
+        raise ZoneError(f"creating the token database failed: {p.stderr.strip()[-500:]}")
+    os.chmod(db, 0o600)
+
+
 def s_token_database(c: Ctx) -> None:
     """The data access token database (tools/setup_tokens.sh), created once when tokens are enabled."""
     if not c.full["features"]["tokens"]:
@@ -267,12 +295,9 @@ def s_token_database(c: Ctx) -> None:
     if pw is None:
         raise ZoneError("features.tokens is on but the secret token_database_password is missing")
     if c.dry_run:
-        print("    would run: setup_tokens.sh", db)
+        print("    would create the token database", db)
         return
-    p = subprocess.run([os.path.join(c.ruleset, "tools", "setup_tokens.sh"), db], input=pw + "\n",
-                       text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-    if p.returncode != 0:
-        raise ZoneError(f"setup_tokens.sh failed: {p.stderr.strip()}")
+    _create_token_db(db, pw)
     c.changed.append("token database")
 
 

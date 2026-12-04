@@ -81,6 +81,8 @@ ANSIBLE_MAP = {
     "yoda_portal_wsgi_daemon_threads": ("portal", "threads"),
     "portal_session_cookie_samesite": ("portal", "session_cookie_samesite"),
     "token_lifetime": ("portal", "token_lifetime"),
+    "token_length": ("portal", "token_length"),
+    "token_expiration_notification": ("portal", "token_expiration_notification"),
     "datarequest_help_contact_name": ("portal", "datarequest_help_contact_name"),
     "datarequest_help_contact_email": ("portal", "datarequest_help_contact_email"),
     "yoda_portal_upload_part_files": ("portal", "upload_part_files"),

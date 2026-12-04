@@ -1,20 +1,23 @@
 #!/bin/bash
 # End-to-end test of the quickstart: clean init, first start, zone bootstrap, idempotent
 # re-run, health checks, and a portal login plus ruleset API calls through the TLS edge.
-# Usage: tests/test-quickstart.sh [--keep]   (needs images from build/build-images.sh)
+# Usage: tests/test-quickstart.sh [--oidc] [--keep]   (needs images from build/build-images.sh)
+#   --oidc: OIDC sign-in with the test IdP, PAM in iRODS, data access tokens for WebDAV
 set -euo pipefail
 here="$(cd "$(dirname "$0")/.." && pwd)"
 qs="$here/quickstart"
 port="${YODA_HTTPS_PORT:-8443}"
 export YODA_HTTPS_PORT="$port"
+OIDC=; KEEP=
+for a in "$@"; do case "$a" in --oidc) OIDC=1 ;; --keep) KEEP=1 ;; esac; done
 cd "$qs"
 fail() { echo "FAIL: $*"; docker compose logs --tail 40 provider portal davrods anubis-portal anubis-davrods edge || true; exit 1; }
-docker compose down -v >/dev/null 2>&1 || true
+docker compose --profile oidc down -v >/dev/null 2>&1 || true
 rm -rf config
-./yoda init >/dev/null
+./yoda init ${OIDC:+--oidc} >/dev/null
 [ "$(stat -c '%a %u' config/secrets/flask_secret_key)" = "600 10001" ] || fail "flask_secret_key mode/owner"
 [ "$(stat -c '%a %u' config/secrets/anubis_key)" = "600 1000" ] || fail "anubis_key mode/owner"
-./yoda up >/dev/null 2>&1
+./yoda up >/tmp/yoda-up.log 2>&1 || { tail -5 /tmp/yoda-up.log; fail "./yoda up"; }
 echo "waiting for services to become healthy"
 for i in $(seq 1 90); do
   st="$(docker compose ps --format '{{.Service}} {{.Health}}')"
@@ -26,6 +29,16 @@ done
 ./yoda admin zone upgrade | grep -q "changes: 0" || fail "zone upgrade not idempotent"
 ./yoda admin check --zone || fail "yoda-admin check"
 docker compose logs jobs | grep -q "jobs enabled" || fail "job scheduler did not start"
+if [ -n "$OIDC" ]; then
+  # Users exist in iRODS before they sign in (Yoda creates them through group management).
+  docker compose exec -T -u irods provider iadmin mkuser researcher@yoda.test rodsuser
+  for i in $(seq 1 60); do curl -sk --noproxy '*' --resolve "idp.localhost:$port:127.0.0.1" -o /dev/null \
+    "https://idp.localhost:$port/realms/yoda/.well-known/openid-configuration" && break; sleep 3; done
+  python3 "$here/tests/oidc-smoke.py" "$port" researcher@yoda.test config/secrets/oidc_test_user_password || fail "OIDC"
+  echo "QUICKSTART (OIDC) PASSED"
+  [ -n "$KEEP" ] || docker compose --profile oidc down -v >/dev/null
+  exit 0
+fi
 python3 "$here/tests/portal-smoke.py" "https://localhost:$port" config/secrets/irods_admin_password | tee /tmp/smoke.txt
 grep -q '^api 200 {"status":"ok"' /tmp/smoke.txt || fail "portal API call"
 # WebDAV through the edge: upload and download as rods, then anonymous read-only access.
@@ -53,4 +66,4 @@ code="$("${dav[@]}" -A "$ua" -u "rods:$pw" -o /dev/null -w '%{http_code}' "https
 [ "$code" = 200 ] || fail "authenticated WebDAV must not be challenged (HTTP $code)"
 echo "PASS Anubis challenges browsers on the portal and public WebDAV, refuses AI crawlers, leaves WebDAV clients alone"
 echo "QUICKSTART PASSED"
-[ "${1:-}" = "--keep" ] || docker compose down -v >/dev/null
+[ -n "$KEEP" ] || docker compose down -v >/dev/null

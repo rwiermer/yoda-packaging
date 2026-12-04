@@ -31,6 +31,7 @@ services:
       - ./config/secrets:/etc/yoda/secrets:ro
       - ./config/tls:/etc/yoda/tls:ro
       - vault:/var/lib/irods/Vault
+      - ruleset-data:/var/lib/yoda/ruleset     # data access token database, pregenerated data
     environment:
       YODA_PROVIDER_HOST: provider
     # The iRODS rule language needs more than Docker's default 64 MB of shared memory,
@@ -67,7 +68,7 @@ services:
       - ./config/tls/ca.crt:/etc/yoda/tls/ca.crt:ro
       - portal:/var/lib/yoda/portal
       - portal-generated:/etc/yoda/generated/portal
-    secrets: [flask_secret_key]
+    secrets: [flask_secret_key, oidc_client_secret]   # the latter is empty without OIDC
     restart: unless-stopped
 
   davrods:
@@ -123,10 +124,27 @@ services:
     security_opt: ["no-new-privileges:true"]
     restart: unless-stopped
 
+  # Test identity provider for `./yoda init --oidc` (compose profile oidc). Development mode:
+  # replace it with your organisation's IdP in production.
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.8.2@sha256:7e66a96e4739239070aeaf72e4c5decf0f7f682cfc725b9f7ea2b336eaba38b3
+    profiles: [oidc]
+    command: ["start-dev", "--import-realm"]
+    env_file: [{path: ./config/oidc/keycloak.env, required: false}]
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: admin
+      KC_HTTP_ENABLED: "true"
+      KC_PROXY_HEADERS: xforwarded
+      KC_HOSTNAME_BACKCHANNEL_DYNAMIC: "true"   # the portal and provider use http://keycloak:8080
+      KC_HEALTH_ENABLED: "true"
+    volumes: ["./config/oidc/yoda-realm.json:/opt/keycloak/data/import/yoda-realm.json:ro"]
+    restart: unless-stopped
+
   edge:
     image: caddy:2
     depends_on: [anubis-portal, anubis-davrods, portal, davrods]
     ports: ["${YODA_HTTPS_PORT:-443}:443"]
+    env_file: [{path: ./config/oidc/edge.env, required: false}]
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy:/data
@@ -145,5 +163,6 @@ secrets:
   icat_db_password: {file: ./config/secrets/icat_db_password}
   flask_secret_key: {file: ./config/secrets/flask_secret_key}
   anubis_key: {file: ./config/secrets/anubis_key}
+  oidc_client_secret: {file: ./config/secrets/oidc_client_secret}
 
-volumes: {db: {}, vault: {}, portal: {}, portal-generated: {}, davrods: {}, davrods-generated: {}, caddy: {}}
+volumes: {db: {}, vault: {}, ruleset-data: {}, portal: {}, portal-generated: {}, davrods: {}, davrods-generated: {}, caddy: {}}

@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# ./yoda init [--domain portal.example.org]   create config/, secrets and certificates
+# ./yoda init [--domain portal.example.org] [--oidc]   create config/, secrets and certificates
+#                                             --oidc: sign-in with a test OIDC provider (Keycloak)
 # ./yoda up | down | logs | admin <args>        thin wrappers around docker compose
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -9,8 +10,8 @@ cmd="${1:-help}"; shift || true
 
 case "$cmd" in
 init)
-  DOMAIN=localhost
-  while [ $# -gt 0 ]; do case "$1" in --domain) DOMAIN="$2"; shift 2 ;; *) echo "unknown option $1"; exit 2 ;; esac; done
+  DOMAIN=localhost; OIDC=
+  while [ $# -gt 0 ]; do case "$1" in --domain) DOMAIN="$2"; shift 2 ;; --oidc) OIDC=1; shift ;; *) echo "unknown option $1"; exit 2 ;; esac; done
   if [ -e config/yoda.yml ]; then echo "config/ exists; not overwriting"; exit 1; fi
   mkdir -p config/yoda.d config/secrets config/tls
   sed "s/@DOMAIN@/$DOMAIN/g" yoda.yml.example > config/yoda.yml
@@ -33,14 +34,40 @@ init)
     # Anubis signs its challenge cookies with this key (runs as UID 1000), so they survive restarts.
     openssl rand -hex 32 > /etc/yoda/secrets/anubis_key
     chown 1000:1000 /etc/yoda/secrets/anubis_key && chmod 0600 /etc/yoda/secrets/anubis_key'
+  if [ -n "$OIDC" ]; then
+    # External URLs carry the port when the edge is not on 443.
+    PORT="${YODA_HTTPS_PORT:-443}"; SFX=""; [ "$PORT" = 443 ] || SFX=":$PORT"
+    MAILDOMAIN=yoda.test; IDP="idp.$DOMAIN"
+    rnd() { local s; s="$(head -c 48 /dev/urandom | base64 | tr -dc 'A-Za-z0-9')"; printf '%s' "${s:0:32}"; }
+    mkdir -p config/oidc
+    rnd > config/secrets/oidc_client_secret; rnd > config/secrets/oidc_test_user_password
+    sudo_chown() { docker run --rm -v "$PWD/config:/c" --entrypoint chown "$IMG" "$@"; }
+    sed -e "s#@PORTAL@#$DOMAIN$SFX#g" -e "s#@IDP@#$IDP$SFX#g" -e "s#@MAILDOMAIN@#$MAILDOMAIN#g" \
+      oidc/20-oidc.yml.in > config/yoda.d/20-oidc.yml
+    sed -e "s#@CLIENT_SECRET@#$(cat config/secrets/oidc_client_secret)#" \
+        -e "s#@USER_PASSWORD@#$(cat config/secrets/oidc_test_user_password)#" \
+        -e "s#@CALLBACK@#https://$DOMAIN$SFX/user/callback#" -e "s#@MAILDOMAIN@#$MAILDOMAIN#g" \
+      oidc/yoda-realm.json.in > config/oidc/yoda-realm.json
+    printf 'KC_HOSTNAME=https://%s\nKC_BOOTSTRAP_ADMIN_PASSWORD=%s\n' "$IDP$SFX" "$(rnd)" > config/oidc/keycloak.env
+    printf 'YODA_IDP_FQDN=%s\n' "$IDP" > config/oidc/edge.env
+    # Keycloak runs as UID 1000 and imports the realm; the portal (UID 10001) reads the client secret.
+    chmod 0600 config/oidc/yoda-realm.json config/oidc/keycloak.env config/secrets/oidc_client_secret \
+      config/secrets/oidc_test_user_password
+    sudo_chown 1000:1000 /c/oidc/yoda-realm.json
+    sudo_chown 10001:10001 /c/secrets/oidc_client_secret
+    echo "OIDC: test IdP https://$IDP$SFX, user researcher@$MAILDOMAIN, password in config/secrets/oidc_test_user_password"
+  fi
   echo "config/ created for $DOMAIN. Review config/yoda.yml, then: ./yoda up"
   echo "Admin password (iRODS user rods): config/secrets/irods_admin_password"
   ;;
 up)
   url() { awk -v k="$1:" '/^urls:/{u=1; next} /^[^ #]/{u=0} u && $1==k {print $2; exit}' config/yoda.yml; }
   YODA_PORTAL_FQDN="$(url portal)" YODA_DAVRODS_FQDN="$(url davrods)" \
-  YODA_DAVRODS_ANONYMOUS_FQDN="$(url davrods_anonymous)" docker compose up -d "$@" ;;
-down)  docker compose down "$@" ;;
+  prof=(); [ -d config/oidc ] && prof=(--profile oidc)
+  # The portal always mounts this secret; it stays empty without OIDC.
+  [ -e config/secrets/oidc_client_secret ] || install -m 0600 /dev/null config/secrets/oidc_client_secret
+  YODA_DAVRODS_ANONYMOUS_FQDN="$(url davrods_anonymous)" docker compose "${prof[@]}" up -d "$@" ;;
+down)  docker compose --profile oidc down "$@" ;;
 logs)  docker compose logs -f "$@" ;;
 admin) docker compose exec -u irods provider yoda-admin "$@" ;;
 *) sed -n '2,3p' "$0"; exit 2 ;;

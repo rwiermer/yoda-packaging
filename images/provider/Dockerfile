@@ -32,7 +32,7 @@ RUN --mount=type=secret,id=extra_ca,required=false \
     rm -rf /var/lib/apt/lists/* "$CA"
 
 # The Yoda core, from the same packages the VM flavor installs.
-COPY dist/yoda-admin_*.deb dist/yoda-ruleset_*.deb /tmp/pkgs/
+COPY dist/yoda-admin_*.deb dist/yoda-ruleset_*.deb dist/yoda-pam_*.deb /tmp/pkgs/
 RUN apt-get update -qq && apt-get install -y -qq /tmp/pkgs/*.deb >/dev/null && rm -rf /tmp/pkgs /var/lib/apt/lists/* && \
     rm -f /etc/yoda/secrets/*
 COPY provider-config.py /usr/lib/yoda/provider/provider-config.py

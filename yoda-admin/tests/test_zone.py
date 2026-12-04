@@ -1,3 +1,4 @@
+import sys
 import os
 
 import pytest
@@ -125,16 +126,22 @@ def test_token_database_created_once(irods, monkeypatch):
     from yoda_admin import secrets
     from conftest import write
     write(os.path.join(paths.SECRETS, "token_database_password"), "pw\n", 0o600)
-    tool = os.path.join(paths.RULESET_ROOT, "tools", "setup_tokens.sh")
-    write(tool, "#!/bin/sh\nread pw; [ \"$pw\" = pw ] && touch \"$1\"\n", 0o755)
-    os.makedirs(paths.RULESET_VAR, exist_ok=True)
+    # Stand-in for the ruleset's vendored sqlcipher3: plain sqlite3 (PRAGMA key is ignored).
+    site = paths.p("/usr/lib/yoda/ruleset/site-packages/sqlcipher3")
+    write(os.path.join(site, "__init__.py"), "", 0o644)
+    write(os.path.join(site, "dbapi2.py"), "from sqlite3 import *\n", 0o644)
     from fake_irods import REAL_RUN as real_run
     monkeypatch.setattr(zone.subprocess, "run",
-                        lambda args, **kw: real_run(args, **kw) if args[0] == tool else irods(args, **kw))
+                        lambda args, **kw: real_run(args, **kw) if args[0] == sys.executable else irods(args, **kw))
     full = cfgmod.with_defaults({"features": {"tokens": True}})
     c = zone.upgrade(full)
     assert "token database" in c.changed
     assert os.path.exists(os.path.join(paths.RULESET_VAR, "accesstokens.db"))
+    db = os.path.join(paths.RULESET_VAR, "accesstokens.db")
+    import sqlite3
+    cols = [r[1] for r in sqlite3.connect(db).execute("PRAGMA table_info(tokens)")]
+    assert cols == ["user", "label", "token", "gen_time", "exp_time"]
+    assert oct(os.stat(db).st_mode & 0o777) == "0o600"
     assert "token database" not in zone.upgrade(full).changed
 
 

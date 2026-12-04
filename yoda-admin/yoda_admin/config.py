@@ -75,7 +75,9 @@ SCHEMA: Dict[str, Dict[str, tuple]] = {
         "session_cookie_samesite": (str, "Strict"),
         "upload_part_files": (bool, True),
         "log_api_call_duration": (bool, False),
-        "token_lifetime": (int, 72),
+        "token_lifetime": (int, 72),                  # data access tokens (features.tokens), hours
+        "token_length": (int, 32),
+        "token_expiration_notification": (int, 24),   # hours before expiry
         "datarequest_help_contact_name": (str, ""),
         "datarequest_help_contact_email": (str, ""),
         "oidc": (dict, None),

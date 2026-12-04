@@ -13,7 +13,7 @@ for img in provider portal davrods; do
   rm -rf "$here/images/$img/dist" && mkdir -p "$here/images/$img/dist"
   cp "$here"/dist/noble/yoda-admin_*.deb "$here/images/$img/dist/"
   case $img in
-    provider) cp "$here"/dist/noble/yoda-ruleset_*.deb "$here/images/$img/dist/" ;;
+    provider) cp "$here"/dist/noble/yoda-ruleset_*.deb "$here"/dist/noble/yoda-pam_*.deb "$here/images/$img/dist/" ;;
     portal)   cp "$here"/dist/noble/yoda-portal_*.deb "$here/images/$img/dist/" ;;
     davrods)  cp "$here"/dist/noble/yoda-davrods_*.deb "$here"/dist/noble/davrods-*.deb "$here/images/$img/dist/" ;;
   esac
