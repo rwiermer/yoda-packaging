@@ -134,6 +134,15 @@ jobs:
           FULL: ${{ needs.meta.outputs.full }}
           CHANNEL: ${{ needs.meta.outputs.channel }}
         run: |
+          retry_cosign() {
+            local attempt status
+            for attempt in 1 2 3; do
+              if cosign "$@"; then return 0; else status=$?; fi
+              if [ "$attempt" -eq 3 ]; then return "$status"; fi
+              echo "cosign failed (attempt $attempt/3); retrying in $((attempt * 10)) seconds" >&2
+              sleep "$((attempt * 10))"
+            done
+          }
           for img in provider portal davrods; do
             src="${REGISTRY}yoda-$img:$V"
             for t in "$V" "$FULL" "$CHANNEL"; do
@@ -141,10 +150,10 @@ jobs:
               docker push -q "${REGISTRY}yoda-$img:$t"
             done
             digest="$(docker inspect --format '{{index .RepoDigests 0}}' "$src")"
-            cosign sign --yes "$digest"
+            retry_cosign sign --yes "$digest"
             docker run --rm -v /var/run/docker.sock:/var/run/docker.sock anchore/syft:v1.57.2 \
               "docker:$src" -o spdx-json > "sbom-$img.spdx.json"
-            cosign attest --yes --type spdxjson --predicate "sbom-$img.spdx.json" "$digest"
+            retry_cosign attest --yes --type spdxjson --predicate "sbom-$img.spdx.json" "$digest"
             echo "$img $digest" >> image-digests.txt
           done
       - uses: actions/upload-artifact@v4
