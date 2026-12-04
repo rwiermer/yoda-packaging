@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
 # ./yoda init [--domain portal.example.org] [--oidc] [--https-port N] [--davrods-port N]
-#             [--davrods-anonymous-port N] [--irods-port N]
+#             [--davrods-anonymous-port N] [--irods-port N] [--registry R] [--version V]
 #                                             create config/, secrets and certificates
 #                                             --oidc: sign-in with a test OIDC provider (Keycloak)
 #                                             ports on the host: docs/quickstart.md, "Ports"
+#                                             --registry ghcr.io/rwiermer: the released images
+#                                             instead of locally built ones ("Released images")
 # ./yoda up [--no-wait] | down | logs | admin <args>   thin wrappers around docker compose; up waits
 #                                             until the stack is healthy and prints how to sign in
 # ./yoda info                                   print the URLs, users and where the passwords are
@@ -19,6 +21,8 @@ if [ -f config/dev.env ]; then set -a; . config/dev.env; set +a; fi
 # Host port of iRODS (./yoda init --irods-port). The portal and WebDAV ports are in the URLs in
 # config/yoda.yml, the one place Yoda itself reads them from.
 if [ -f config/ports.env ]; then set -a; . config/ports.env; set +a; fi
+# Which images (./yoda init --registry/--version): YODA_REGISTRY and YODA_VERSION.
+if [ -f config/images.env ]; then set -a; . config/images.env; set +a; fi
 VERSION="${YODA_VERSION:-2.1.4}"
 IMG="${YODA_REGISTRY:-}yoda-provider:$VERSION"
 cmd="${1:-help}"; shift || true
@@ -84,7 +88,16 @@ init)
     --davrods-port) isport "$1" "${2:-}"; DAV_PORT="$2"; shift 2 ;;
     --davrods-anonymous-port) isport "$1" "${2:-}"; ANON_PORT="$2"; shift 2 ;;
     --irods-port) isport "$1" "${2:-}"; IRODS_PORT="$2"; shift 2 ;;
+    --registry) REG="${2:?--registry needs a registry, e.g. ghcr.io/rwiermer}"; shift 2 ;;
+    --version) VERSION="${2:?--version needs an image tag, e.g. 2.1.4}"; shift 2 ;;
     *) echo "unknown option $1"; exit 2 ;; esac; done
+  # Images: a registry prefix ends with a slash (ghcr.io/owner -> ghcr.io/owner/).
+  REG="${REG-${YODA_REGISTRY:-}}"; [ -z "$REG" ] || REG="${REG%/}/"
+  IMG="${REG}yoda-provider:$VERSION"
+  if ! docker image inspect "$IMG" >/dev/null 2>&1; then
+    if [ -n "$REG" ]; then echo "pulling $IMG"; docker pull -q "$IMG" >/dev/null || { echo "cannot pull $IMG"; exit 1; }
+    else echo "image $IMG not found: build it (build/build-packages.sh noble && build/build-images.sh), or use the released images: ./yoda init --registry ghcr.io/rwiermer (docs/quickstart.md)"; exit 1; fi
+  fi
   DAV_PORT="${DAV_PORT:-$PORT}"; ANON_PORT="${ANON_PORT:-$DAV_PORT}"
   sfx() { [ "$1" = 443 ] || printf ':%s' "$1"; }
   if [ -e config/yoda.yml ]; then echo "config/ exists; not overwriting"; exit 1; fi
@@ -93,6 +106,8 @@ init)
     -e "s/@ANONYMOUS_PORT@/$(sfx "$ANON_PORT")/" yoda.yml.example > config/yoda.yml
   printf '# Host port of iRODS; the portal and WebDAV ports are in urls: in yoda.yml.\nYODA_IRODS_PORT=%s\n' \
     "$IRODS_PORT" > config/ports.env
+  printf '# Images: <registry>yoda-provider:<version> (empty registry: built locally).\nYODA_REGISTRY=%s\nYODA_VERSION=%s\n' \
+    "$REG" "$VERSION" > config/images.env
   # Secrets and a private CA for the iRODS TLS link, made with the tools inside the image.
   docker run --rm --entrypoint bash -v "$PWD/config:/etc/yoda" "$IMG" -c '
     set -e
@@ -136,6 +151,8 @@ init)
     echo "OIDC: test IdP https://$IDP$SFX, user researcher@$MAILDOMAIN, password in config/secrets/oidc_test_user_password"
   fi
   echo "config/ created for $DOMAIN. Review config/yoda.yml, then: ./yoda up"
+  if [ -n "$REG" ]; then echo "Images: ${REG}yoda-{provider,portal,davrods}:$VERSION"
+  else echo "Images: yoda-{provider,portal,davrods}:$VERSION, built locally"; fi
   echo "Host ports: portal $PORT, WebDAV $DAV_PORT, anonymous WebDAV $ANON_PORT, iRODS $IRODS_PORT"
   echo "Admin password (iRODS user rods): config/secrets/irods_admin_password"
   ;;

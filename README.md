@@ -29,11 +29,14 @@ From a fresh Ubuntu 24.04 or Rocky/Alma/RHEL 9 host, including installing Docker
 prerequisites: [docs/quickstart.md](docs/quickstart.md). In short:
 
 ```sh
-build/build-packages.sh noble          # needs Docker (Compose v2, Buildx), git, curl
-build/build-images.sh
-cd quickstart && ./yoda init && ./yoda up      # ./yoda init --oidc: sign-in with a test IdP
+cd quickstart
+./yoda init --registry ghcr.io/rwiermer --version 2.1.4   # the released, signed images; --oidc: test IdP
+./yoda up
 ./yoda demo                                    # optional: demo users, groups and sample data
 ```
+
+To build the images yourself instead (needs Docker with Buildx, git and curl):
+`build/build-packages.sh noble && build/build-images.sh`, then `./yoda init` without `--registry`.
 
 `./yoda up` waits until the stack is healthy, then prints the URLs and how to sign in (`./yoda info`
 prints it again): the portal at https://localhost as `rods`, with the password in
