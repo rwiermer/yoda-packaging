@@ -1,0 +1,54 @@
+name: build and test
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  packages:
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [noble, el9]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+      - name: Install nFPM
+        run: go install github.com/goreleaser/nfpm/v2/cmd/nfpm@v2.49.0
+      - name: Lint shell and Python
+        if: matrix.target == 'noble'
+        run: |
+          python3 -m py_compile yoda-admin/yoda_admin/*.py images/provider/provider-config.py tests/portal-smoke.py
+          bash -n build/*.sh tests/*.sh images/provider/entrypoint.sh quickstart/yoda pkg/*/*.sh
+      - name: Build packages
+        run: build/build-packages.sh ${{ matrix.target }}
+      - name: Test packages
+        run: tests/test-packages.sh ${{ matrix.target }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: packages-${{ matrix.target }}
+          path: dist/${{ matrix.target }}/
+
+  quickstart:
+    needs: packages
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: packages-noble
+          path: dist/noble/
+      - name: Install test client deps
+        run: sudo apt-get install -y -qq python3-requests
+      - name: Build images
+        run: build/build-images.sh
+      - name: Quickstart end-to-end test
+        run: sudo env PATH="$PATH" tests/test-quickstart.sh
