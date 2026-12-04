@@ -18,6 +18,9 @@ for img in provider portal; do
   esac
   DOCKER_BUILDKIT=1 docker build "${secret[@]}" \
     --label org.opencontainers.image.version="$tag" \
+    --label org.opencontainers.image.revision="$(git -C "$here" rev-parse HEAD 2>/dev/null || echo unknown)" \
+    --label org.opencontainers.image.licenses=GPL-3.0-only \
+    ${YODA_IMAGE_SOURCE:+--label org.opencontainers.image.source="$YODA_IMAGE_SOURCE"} \
     -t "${reg}yoda-$img:$tag" "$here/images/$img"
 done
 echo "built ${reg}yoda-provider:$tag ${reg}yoda-portal:$tag"

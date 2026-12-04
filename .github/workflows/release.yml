@@ -1,0 +1,218 @@
+# Release: tag v<YODA_VERSION>-<YODA_PKG_RELEASE> (e.g. v2.1.4-1) on a commit whose versions.env matches.
+# Produces signed RPMs, a signed apt + dnf repository (branch gh-pages), images on GHCR signed
+# with cosign (keyless) with SBOM attestations, SBOMs for the packages, a Trivy gate and a
+# GitHub release with checksums.
+#
+# Repository secrets: YODA_SIGNING_KEY (armored OpenPGP private key), YODA_SIGNING_PASSPHRASE.
+name: release
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  meta:
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      full: ${{ steps.v.outputs.full }}
+      channel: ${{ steps.v.outputs.channel }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: v
+        run: |
+          . ./versions.env
+          full="${YODA_VERSION}-${YODA_PKG_RELEASE}"
+          if [ "${GITHUB_REF_TYPE}" = tag ] && [ "${GITHUB_REF_NAME}" != "v${full}" ]; then
+            echo "::error::tag ${GITHUB_REF_NAME} does not match versions.env (v${full})"; exit 1
+          fi
+          { echo "version=${YODA_VERSION}"; echo "full=${full}"; echo "channel=${YODA_VERSION%.*}"; } >> "$GITHUB_OUTPUT"
+
+  packages:
+    needs: meta
+    strategy:
+      matrix:
+        target: [noble, el9]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+          cache: false
+      - run: go install github.com/goreleaser/nfpm/v2/cmd/nfpm@v2.49.0
+      - name: Signing key
+        env:
+          KEY: ${{ secrets.YODA_SIGNING_KEY }}
+        run: |
+          if [ -z "$KEY" ]; then echo "::error::secret YODA_SIGNING_KEY is not set"; exit 1; fi
+          install -m 0600 /dev/null "$RUNNER_TEMP/signing.key"
+          printf '%s\n' "$KEY" > "$RUNNER_TEMP/signing.key"
+      - name: Build
+        env:
+          YODA_SIGNING_KEY: ${{ runner.temp }}/signing.key
+          NFPM_PASSPHRASE: ${{ secrets.YODA_SIGNING_PASSPHRASE }}
+        run: build/build-packages.sh ${{ matrix.target }}
+      - name: Test
+        run: tests/test-packages.sh ${{ matrix.target }}
+      - name: SBOM
+        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+        with:
+          path: dist/${{ matrix.target }}
+          format: spdx-json
+          output-file: dist/${{ matrix.target }}/yoda-${{ needs.meta.outputs.full }}-${{ matrix.target }}.spdx.json
+          upload-artifact: false
+      - run: rm -f "$RUNNER_TEMP/signing.key"
+        if: always()
+      - uses: actions/upload-artifact@v4
+        with:
+          name: packages-${{ matrix.target }}
+          path: dist/${{ matrix.target }}/
+
+  images:
+    needs: [meta, packages]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+      id-token: write   # cosign keyless signing
+    env:
+      REGISTRY: ghcr.io/${{ github.repository_owner }}/
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: packages-noble
+          path: dist/noble/
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build
+        env:
+          YODA_IMAGE_SOURCE: ${{ github.server_url }}/${{ github.repository }}
+        run: build/build-images.sh "$REGISTRY"
+      - name: Quickstart end-to-end test
+        run: |
+          sudo apt-get install -y -qq python3-requests
+          sudo env PATH="$PATH" YODA_REGISTRY="$REGISTRY" tests/test-quickstart.sh
+      - name: Scan (fail on fixable critical vulnerabilities)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: image
+          image-ref: ${{ env.REGISTRY }}yoda-portal:${{ needs.meta.outputs.version }}
+          severity: CRITICAL
+          ignore-unfixed: true
+          exit-code: '1'
+          trivyignores: .trivyignore
+      - name: Scan provider
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: image
+          image-ref: ${{ env.REGISTRY }}yoda-provider:${{ needs.meta.outputs.version }}
+          severity: CRITICAL
+          ignore-unfixed: true
+          exit-code: '1'
+          trivyignores: .trivyignore
+      - name: Push, sign and attest
+        env:
+          V: ${{ needs.meta.outputs.version }}
+          FULL: ${{ needs.meta.outputs.full }}
+          CHANNEL: ${{ needs.meta.outputs.channel }}
+        run: |
+          for img in provider portal; do
+            src="${REGISTRY}yoda-$img:$V"
+            for t in "$V" "$FULL" "$CHANNEL"; do
+              docker tag "$src" "${REGISTRY}yoda-$img:$t"
+              docker push -q "${REGISTRY}yoda-$img:$t"
+            done
+            digest="$(docker inspect --format '{{index .RepoDigests 0}}' "$src")"
+            cosign sign --yes "$digest"
+            docker run --rm -v /var/run/docker.sock:/var/run/docker.sock anchore/syft:v1.57.2 \
+              "docker:$src" -o spdx-json > "sbom-$img.spdx.json"
+            cosign attest --yes --type spdxjson --predicate "sbom-$img.spdx.json" "$digest"
+            echo "$img $digest" >> image-digests.txt
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: images
+          path: |
+            image-digests.txt
+            sbom-*.spdx.json
+
+  repository:
+    needs: [meta, packages, images]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: packages-*
+          path: dist/
+      - name: Arrange dist
+        run: |
+          mkdir -p dist/noble dist/el9
+          mv dist/packages-noble/* dist/noble/ && mv dist/packages-el9/* dist/el9/
+          rm -rf dist/packages-*
+      - name: Current repository (branch gh-pages)
+        run: |
+          if git ls-remote --exit-code origin gh-pages >/dev/null; then
+            git fetch --depth 1 origin gh-pages
+            git worktree add site origin/gh-pages
+          else
+            git worktree add --detach site && git -C site rm -rq . && git -C site clean -fdq
+          fi
+      - name: Add the release
+        env:
+          KEY: ${{ secrets.YODA_SIGNING_KEY }}
+          YODA_SIGNING_PASSPHRASE: ${{ secrets.YODA_SIGNING_PASSPHRASE }}
+        run: |
+          install -m 0600 /dev/null "$RUNNER_TEMP/signing.key"
+          printf '%s\n' "$KEY" > "$RUNNER_TEMP/signing.key"
+          YODA_SIGNING_KEY="$RUNNER_TEMP/signing.key" build/make-repo.sh site dist
+          rm -f "$RUNNER_TEMP/signing.key"
+      - name: Test installing from it
+        run: tests/test-repo.sh site
+      - name: Publish
+        env:
+          FULL: ${{ needs.meta.outputs.full }}
+        run: |
+          cd site
+          touch .nojekyll
+          git add -A
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit -qm "Repository: add yoda $FULL"
+          git push origin HEAD:refs/heads/gh-pages
+
+  release:
+    needs: [meta, packages, images, repository]
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: out/
+          merge-multiple: true
+      - name: Checksums
+        run: cd out && sha256sum * > SHA256SUMS
+      - name: GitHub release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          FULL: ${{ needs.meta.outputs.full }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
+            --title "Yoda $FULL" --notes "Packages, SBOMs and image digests for Yoda $FULL. Install from the signed repositories; see README." \
+            out/*

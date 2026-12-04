@@ -155,10 +155,10 @@ def load(etc: str = ETC, use_env: bool = True) -> Dict[str, Any]:
 
 
 def with_defaults(cfg: Dict[str, Any]) -> Dict[str, Any]:
-    out = dict(TOP_DEFAULTS)
+    out = copy.deepcopy(TOP_DEFAULTS)
     for k in TOP_LEVEL:
         if k in cfg:
-            out[k] = cfg[k]
+            out[k] = copy.deepcopy(cfg[k])
     for section, keys in SCHEMA.items():
         given = cfg.get(section) or {}
         sec = {k: copy.deepcopy(d) for k, (_t, d) in keys.items()}
@@ -247,6 +247,9 @@ def validate(cfg: Dict[str, Any], ruleset_root: Optional[str] = None) -> List[st
             if e:
                 errors.append(e)
 
+    if errors:
+        # Structural errors first: the semantic checks below need well-typed sections.
+        return errors
     full = with_defaults(cfg)
     if full["zone"]["auth_scheme"] not in AUTH_SCHEMES:
         errors.append(f"zone.auth_scheme: must be one of {', '.join(AUTH_SCHEMES)}")

@@ -31,7 +31,13 @@ fetch yoda "$YODA_ANSIBLE_REF" yoda
 CA_ARGS=()
 if [ -n "${BUILD_CA_BUNDLE:-}" ]; then CA_ARGS=(-v "$BUILD_CA_BUNDLE:/build/ca.crt:ro"); fi
 
-$DOCKER run --rm "${CA_ARGS[@]}" \
+# Optional: sign the RPMs with an armored OpenPGP private key (passphrase in NFPM_PASSPHRASE).
+SIGN_ARGS=()
+if [ -n "${YODA_SIGNING_KEY:-}" ] && [ "$TARGET" = el9 ]; then
+  SIGN_ARGS=(-v "$YODA_SIGNING_KEY:/build/signing.key:ro" -e YODA_RPM_SIGNING_KEY=/build/signing.key -e NFPM_PASSPHRASE)
+fi
+
+$DOCKER run --rm "${CA_ARGS[@]}" "${SIGN_ARGS[@]}" \
   -v "$HERE:/build/src/packaging:ro" \
   -v "$SRC:/build/sources:ro" \
   -v "$OUT:/build/out" \
