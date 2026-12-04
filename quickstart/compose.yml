@@ -1,6 +1,6 @@
 # Yoda quickstart: one host, sensible defaults. Run ./yoda init first.
 # Core images: yoda-provider, yoda-portal, yoda-davrods (built from the deb packages).
-# Reference components: PostgreSQL, Caddy (TLS edge). Swap any of them for your own;
+# Reference components: PostgreSQL, Caddy (TLS edge), Anubis (bot protection). Swap any of them for your own;
 # the contract each must meet is in the design doc, section 8.
 name: yoda
 
@@ -90,9 +90,42 @@ services:
       default: {ipv4_address: 172.31.250.10}
     restart: unless-stopped
 
+  # Bot protection in front of the portal and anonymous WebDAV (authenticated WebDAV is not
+  # challenged: WebDAV clients cannot solve a proof-of-work). Policies: ./anubis/.
+  anubis-portal:
+    image: &anubis ghcr.io/techarohq/anubis:v1.28.2@sha256:5fcbce70ee6168be5b226d19bec90111d0acd0daf13028fa06b044cf3ebbbd5f
+    environment: &anubis-env
+      BIND: ":8923"
+      METRICS_BIND: ":9090"
+      TARGET: http://portal:8080
+      POLICY_FNAME: /etc/anubis/portal.botPolicies.yaml
+      ED25519_PRIVATE_KEY_HEX_FILE: /run/secrets/anubis_key
+      SERVE_ROBOTS_TXT: "false"
+      REDIRECT_DOMAINS: ${YODA_PORTAL_FQDN:-localhost}
+    volumes: ["./anubis:/etc/anubis:ro"]
+    secrets: [anubis_key]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+
+  anubis-davrods:
+    image: *anubis
+    environment:
+      <<: *anubis-env
+      TARGET: http://davrods:8090
+      POLICY_FNAME: /etc/anubis/davrods.botPolicies.yaml
+      REDIRECT_DOMAINS: ${YODA_DAVRODS_ANONYMOUS_FQDN:-public.data.localhost}
+    volumes: ["./anubis:/etc/anubis:ro"]
+    secrets: [anubis_key]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+
   edge:
     image: caddy:2
-    depends_on: [portal, davrods]
+    depends_on: [anubis-portal, anubis-davrods, portal, davrods]
     ports: ["${YODA_HTTPS_PORT:-443}:443"]
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
@@ -111,5 +144,6 @@ networks:
 secrets:
   icat_db_password: {file: ./config/secrets/icat_db_password}
   flask_secret_key: {file: ./config/secrets/flask_secret_key}
+  anubis_key: {file: ./config/secrets/anubis_key}
 
 volumes: {db: {}, vault: {}, portal: {}, portal-generated: {}, davrods: {}, davrods-generated: {}, caddy: {}}

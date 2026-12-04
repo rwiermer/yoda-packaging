@@ -29,7 +29,10 @@ init)
     rm -f provider.csr ext.cnf ca.srl
     chmod 0600 ca.key provider.key
     # Compose mounts file secrets with their host owner and mode; the portal image runs as UID 10001.
-    chown 10001:10001 /etc/yoda/secrets/flask_secret_key && chmod 0600 /etc/yoda/secrets/flask_secret_key'
+    chown 10001:10001 /etc/yoda/secrets/flask_secret_key && chmod 0600 /etc/yoda/secrets/flask_secret_key
+    # Anubis signs its challenge cookies with this key (runs as UID 1000), so they survive restarts.
+    openssl rand -hex 32 > /etc/yoda/secrets/anubis_key
+    chown 1000:1000 /etc/yoda/secrets/anubis_key && chmod 0600 /etc/yoda/secrets/anubis_key'
   echo "config/ created for $DOMAIN. Review config/yoda.yml, then: ./yoda up"
   echo "Admin password (iRODS user rods): config/secrets/irods_admin_password"
   ;;

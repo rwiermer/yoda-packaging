@@ -8,9 +8,18 @@
 	}
 }
 
+# Anubis needs the client address and protocol details for its checks.
+(anubis) {
+	header_up X-Real-Ip {remote_host}
+	header_up X-Http-Version {http.request.proto}
+	header_up X-Tls-Version {http.request.tls.version}
+}
+
+# The portal, behind Anubis.
 {$YODA_PORTAL_FQDN} {
 	import tls_edge
-	reverse_proxy portal:8080 {
+	reverse_proxy anubis-portal:8923 {
+		import anubis
 		transport http {
 			read_timeout 10m
 			write_timeout 10m
@@ -30,10 +39,11 @@
 	}
 }
 
-# Anonymous read-only WebDAV for published data.
+# Anonymous read-only WebDAV for published data, behind Anubis.
 {$YODA_DAVRODS_ANONYMOUS_FQDN} {
 	import tls_edge
-	reverse_proxy davrods:8090 {
+	reverse_proxy anubis-davrods:8923 {
+		import anubis
 		flush_interval -1
 		transport http {
 			read_timeout 24h

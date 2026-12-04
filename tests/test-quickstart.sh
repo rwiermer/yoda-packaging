@@ -8,11 +8,12 @@ qs="$here/quickstart"
 port="${YODA_HTTPS_PORT:-8443}"
 export YODA_HTTPS_PORT="$port"
 cd "$qs"
-fail() { echo "FAIL: $*"; docker compose logs --tail 40 provider portal davrods edge || true; exit 1; }
+fail() { echo "FAIL: $*"; docker compose logs --tail 40 provider portal davrods anubis-portal anubis-davrods edge || true; exit 1; }
 docker compose down -v >/dev/null 2>&1 || true
 rm -rf config
 ./yoda init >/dev/null
 [ "$(stat -c '%a %u' config/secrets/flask_secret_key)" = "600 10001" ] || fail "flask_secret_key mode/owner"
+[ "$(stat -c '%a %u' config/secrets/anubis_key)" = "600 1000" ] || fail "anubis_key mode/owner"
 ./yoda up >/dev/null 2>&1
 echo "waiting for services to become healthy"
 for i in $(seq 1 90); do
@@ -43,5 +44,13 @@ code="$("${dav[@]}" -X PROPFIND -H 'Depth: 1' -o /tmp/dav-anon.xml -w '%{http_co
 code="$("${dav[@]}" -T /tmp/dav-up.bin -o /dev/null -w '%{http_code}' "https://public.data.localhost:$port/x.bin")"
 [ "$code" = 403 ] || fail "anonymous WebDAV upload not refused (HTTP $code)"
 echo "PASS anonymous WebDAV lists published data and refuses uploads (HTTP $code)"
+# Anubis: browsers get a proof-of-work page, AI crawlers are refused, API clients pass (smoke test above).
+ua='Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0'
+"${dav[@]}" -A "$ua" "https://localhost:$port/" | grep -q "not a bot" || fail "Anubis did not challenge a browser on the portal"
+"${dav[@]}" -A "$ua" "https://public.data.localhost:$port/" | grep -q "not a bot" || fail "Anubis did not challenge a browser on public WebDAV"
+"${dav[@]}" -A "GPTBot/1.0" "https://localhost:$port/" | grep -q "Oh noes" || fail "Anubis did not refuse an AI crawler"
+code="$("${dav[@]}" -A "$ua" -u "rods:$pw" -o /dev/null -w '%{http_code}' "https://data.localhost:$port/rods/dav-test.bin")"
+[ "$code" = 200 ] || fail "authenticated WebDAV must not be challenged (HTTP $code)"
+echo "PASS Anubis challenges browsers on the portal and public WebDAV, refuses AI crawlers, leaves WebDAV clients alone"
 echo "QUICKSTART PASSED"
 [ "${1:-}" = "--keep" ] || docker compose down -v >/dev/null

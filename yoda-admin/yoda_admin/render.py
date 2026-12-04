@@ -248,7 +248,7 @@ def link_themes(dest: str) -> List[str]:
 
 
 def render_all(raw: Dict[str, Any], components: List[str], version: str) -> List[str]:
-    """Render for the installed components ('ruleset', 'portal', 'davrods'). Returns changed files."""
+    """Render for the installed components ('ruleset', 'portal', 'davrods', 'pam'). Returns changed files."""
     full = cfgmod.with_defaults(raw)
     changed = []
     if "ruleset" in components:
@@ -271,6 +271,14 @@ def render_all(raw: Dict[str, Any], components: List[str], version: str) -> List
         for name, content in files.items():
             if _write(os.path.join(g, name), content, 0o644):
                 changed.append(os.path.join(g, name))
+    if "pam" in components:
+        from . import pam
+        p = os.path.join(pam.gen_dir(), "pam.json")
+        if _write(p, pam.settings_json(full), 0o644):
+            changed.append(p)
+        p = paths.p(pam.PAM_FILE)
+        if _write(p, pam.pam_irods(full), 0o644):
+            changed.append(p)
     if "portal" in components:
         p = os.path.join(paths.GENERATED, "portal", "flask.cfg")
         if _write(p, flask_cfg(full, version), 0o644):

@@ -14,11 +14,11 @@ from . import config as cfgmod
 
 
 def installed_components() -> List[str]:
-    return [c for c in ("ruleset", "portal", "davrods") if os.path.exists(paths.p(f"/usr/share/yoda/{c}/VERSION"))]
+    return [c for c in ("ruleset", "portal", "davrods", "pam") if os.path.exists(paths.p(f"/usr/share/yoda/{c}/VERSION"))]
 
 
 def release_version() -> str:
-    for c in ("ruleset", "portal", "davrods", "admin"):
+    for c in ("ruleset", "portal", "davrods", "pam", "admin"):
         f = paths.p(f"/usr/share/yoda/{c}/VERSION")
         if os.path.exists(f):
             with open(f) as fh:
@@ -51,6 +51,7 @@ ANSIBLE_MAP = {
     "irods_authentication_scheme": ("zone", "auth_scheme"),
     "irods_ssl_verify_server": ("zone", "ssl_verify_server"),
     "pam_password_min_time": ("zone", "pam_password_min_time"),
+    "pam_fail_delay": ("zone", "pam_fail_delay"),
     "yoda_davrods_authentication_scheme": ("davrods", "auth_scheme"),
     "yoda_davrods_authentication_ttl_hours": ("davrods", "auth_ttl_hours"),
     "yoda_davrods_logo_link": ("davrods", "logo_link"),
@@ -148,7 +149,7 @@ def main(argv: List[str] = None) -> int:
     cs = c.add_subparsers(dest="action", required=True)
     cs.add_parser("validate")
     r = cs.add_parser("render")
-    r.add_argument("--component", action="append", choices=["ruleset", "portal", "davrods"],
+    r.add_argument("--component", action="append", choices=["ruleset", "portal", "davrods", "pam"],
                    help="default: the installed components")
     cs.add_parser("show", help="effective configuration with defaults (no secrets)")
     ia = cs.add_parser("import-ansible", help="convert an Ansible group_vars file to yoda.yml")

@@ -36,6 +36,7 @@ SCHEMA: Dict[str, Dict[str, tuple]] = {
         "ssl_verify_server": (str, "cert"),
         "service_account": (str, "irods"),
         "pam_password_min_time": (int, 1209600),
+        "pam_fail_delay": (int, 1000000),   # microseconds
     },
     "urls": {
         "portal": (str, "portal.yoda.test"),
