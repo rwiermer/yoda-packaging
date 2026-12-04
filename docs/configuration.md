@@ -72,4 +72,15 @@ instance:
 The provider's key is the secret `publication_ssh_key` (`yoda-admin secrets init` makes one);
 `yoda-admin publication pubkey` prints the line the public host needs in
 `public.inbox_authorized_keys`. The host key is pinned: there is no trust on first use, and
-the provider refuses to publish until `public_host_key` is set.
+the provider refuses to publish until `public_host_key` is set. With the Ansible collection,
+`yoda.deploy.publication_keys` pins both keys for you (see `ansible/README.md`).
+
+On the public host (`yoda-public`), the `public` section: `listen` (127.0.0.1:8083, landing pages
+and `/oai` for your TLS proxy), `landingpage_theme` (`uu`, `vu` or `wur`), the OAI-PMH settings
+(`oai_repository_name`, `oai_admin_email`, `oai_database`: `sqlite` or `postgresql` with the
+secret `moai_db_password`) and `inbox_authorized_keys`.
+
+`yoda-admin check --publication` checks the whole path from the host it runs on: on the
+provider the DataCite credentials and the SSH login to the inbox as the service account, on the
+public host the web server and OAI-PMH, and from both the public URLs. It registers and copies
+nothing.

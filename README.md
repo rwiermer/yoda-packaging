@@ -1,7 +1,7 @@
 # yoda-packaging
 
 The core of [Yoda](https://github.com/UtrechtUniversity/yoda) (ruleset, portal, DavRODS
-configuration, the provider's PAM stack and a `yoda-admin` tool) as deb/rpm packages and container
+configuration, the provider's PAM stack, the public host for data publication and a `yoda-admin` tool) as deb/rpm packages and container
 images, an Ansible collection for VMs, and a quickstart reference deployment. Upstream Yoda is pulled in at the release pinned in `versions.env` and packaged
 unchanged ("stock Yoda" on stock iRODS 5); nothing here forks the Yoda code.
 
@@ -12,16 +12,16 @@ Status: prototype, packaging Yoda v2.1.4 on iRODS 5.0.2. Design: [Yoda as packag
 
 | Path | What it is |
 |---|---|
-| `versions.env` | Pinned upstream refs (ruleset, portal, Ansible) and iRODS/plugin versions |
+| `versions.env` | Pinned upstream refs (ruleset, portal, Ansible, moai, the DataCite mock) and iRODS/plugin versions |
 | `yoda-admin/` | `yoda-admin` CLI: config (`/etc/yoda/yoda.yml` + `yoda.d/`; where each setting lives: [docs/configuration.md](docs/configuration.md)), secrets, zone migrations, jobs, checks |
-| `pkg/`, `nfpm/` | Package scripts, systemd units and nFPM specs for `yoda-admin`, `yoda-ruleset`, `yoda-portal`, `yoda-davrods`, `yoda-pam` (upstream `davrods` is mirrored into the repository) |
+| `pkg/`, `nfpm/` | Package scripts, systemd units and nFPM specs for `yoda-admin`, `yoda-ruleset`, `yoda-portal`, `yoda-davrods`, `yoda-pam`, `yoda-public` (landing pages, OAI-PMH with moai, the SSH inbox; upstream `davrods` is mirrored into the repository) |
 | `build/` | `build-packages.sh noble|el9` (packages into `dist/`, RPMs signed with `YODA_SIGNING_KEY`), `make-repo.sh` (signed apt and dnf repository), `build-images.sh`, `update-upstream.sh` (show or pin the upstream Yoda release) |
-| `images/` | `yoda-provider` (iRODS 5 + ruleset + PAM stack; also the `jobs` role), `yoda-portal` (non-root, mod_wsgi-express), `yoda-davrods` (non-root, read-only) |
-| `quickstart/` | All-in-one Compose stack: PostgreSQL, provider, jobs, portal, DavRODS, Caddy TLS edge, Anubis; `--oidc` adds a Keycloak test IdP |
-| `ansible/` | Collection `yoda.deploy`: repository, config, database, provider, portal, davrods roles and `single_host` playbook |
+| `images/` | `yoda-provider` (iRODS 5 + ruleset + PAM stack; also the `jobs` role), `yoda-portal` (non-root, mod_wsgi-express), `yoda-davrods` (non-root, read-only), `yoda-public` (roles web, harvest, inbox; non-root), `yoda-datacite-mock` (tests and quickstart only, not released) |
+| `quickstart/` | All-in-one Compose stack: PostgreSQL, provider, jobs, portal, DavRODS, Caddy TLS edge, Anubis, publication (public host, DataCite mock); `--oidc` adds a Keycloak test IdP |
+| `ansible/` | Collection `yoda.deploy`: repository, config, database, provider, portal, davrods, public, publication_keys roles; `single_host` and `multi_host` playbooks |
 | `docs/` | [quickstart.md](docs/quickstart.md) (from a fresh host, prerequisites included), [development.md](docs/development.md) (edit, debug and test with live reload), [releasing.md](docs/releasing.md), [migrating.md](docs/migrating.md) (from the Yoda playbook) |
-| `tests/` | `test-packages.sh noble|el9`, `test-repo.sh <repo>`, `test-quickstart.sh [--oidc]`, `test-ansible.sh noble|el9 <repo> [next-repo]` (install, drift check and repair, update); unit tests in `yoda-admin/tests` |
-| `.github/workflows/` | `build.yml` (every push and PR), `release.yml` (tags), `upstream.yml` (daily upstream watch) |
+| `tests/` | `test-packages.sh noble|el9`, `test-repo.sh <repo>`, `test-quickstart.sh [--oidc] [--datacite-test]`, `test-ansible.sh noble|el9 <repo> [next-repo]` (install, drift check and repair, update); unit tests in `yoda-admin/tests` |
+| `.github/workflows/` | `build.yml` (every push and PR; nightly also a publication on DataCite's test system), `release.yml` (tags), `upstream.yml` (daily upstream watch) |
 
 ## Quick start
 
@@ -61,6 +61,7 @@ Components: 2.1
 Signed-By: /usr/share/keyrings/yoda.gpg
 SRC
 sudo apt update && sudo apt install yoda-ruleset yoda-pam yoda-portal yoda-davrods
+# On the public host, for publication: sudo apt install yoda-public
 ```
 
 Rocky/Alma/RHEL 9:
@@ -75,13 +76,14 @@ repo_gpgcheck=1
 gpgkey=REPO/yoda-packaging.asc
 REPO
 sudo dnf install yoda-ruleset yoda-pam yoda-portal yoda-davrods
+# On the public host, for publication: sudo dnf install yoda-public
 ```
 
 `yoda-davrods` needs `irods-runtime` from the [iRODS repository](https://packages.irods.org) (and EPEL on
 EL9). On VMs the Ansible collection does all of this: see [ansible/README.md](ansible/README.md)
 (release asset `yoda-deploy-<version>.tar.gz`).
 
-Images: `ghcr.io/rwiermer/yoda-provider:2.1`, `yoda-portal:2.1` and `yoda-davrods:2.1`, signed with
+Images: `ghcr.io/rwiermer/yoda-provider:2.1`, `yoda-portal:2.1`, `yoda-davrods:2.1` and `yoda-public:2.1`, signed with
 cosign; verification steps are in [docs/releasing.md](docs/releasing.md).
 
 ## Day-2 commands
@@ -90,7 +92,9 @@ cosign; verification steps are in [docs/releasing.md](docs/releasing.md).
 yoda-admin config validate|render|show|import-ansible
 yoda-admin zone status|upgrade [--dry-run]
 yoda-admin jobs list|run <job>
-yoda-admin check [--zone --http --json]
+yoda-admin check [--zone --http --publication --json]
+yoda-admin publication pubkey|hostkey     # the SSH keys to pin between provider and public host
+yoda-admin public harvest                 # read new metadata into OAI-PMH now (the timer does it every minute)
 ```
 
 In the quickstart, prefix them with `./yoda admin`.

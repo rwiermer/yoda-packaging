@@ -15,10 +15,10 @@ configured and upgraded changes. Every step can be rolled back until you remove 
 | Zone tasks in `yoda_rulesets` and `irods_icat` (groups, collections, schemas, terms, AVUs, anonymous user…) | Versioned, idempotent migrations: `yoda-admin zone upgrade` |
 | `irods` crontab entries (copy-to-vault, publication, revisions, notifications…) | `yoda-jobs.service` (`yoda-admin jobs list`) |
 | Portal and DavRODS inside the system Apache | `yoda-portal.service` (HTTP 8080) and `yoda-davrods.service` (HTTP 8081/8082) behind your TLS proxy |
+| Public server (`yoda_public`, `yoda_moai`, `yoda_landingpages`): Apache, moai, the `inbox` account | `yoda-public` package: `yoda-moai.service` (HTTP 8083, landing pages and `/oai`), `yoda-moai-update.timer`, the inbox in the system sshd |
 
 These stay yours (the playbook roles keep working for them, or use your own tooling): PostgreSQL,
-the TLS proxy and certificates, Anubis, OS hardening, monitoring (Zabbix), OpenSearch, landing pages
-(`yoda_public`, `yoda_moai`), the external user service, extra resources (S3, NFS) and the optional
+the TLS proxy and certificates, Anubis, OS hardening, monitoring (Zabbix), OpenSearch, the external user service, extra resources (S3, NFS) and the optional
 Yoda database indexes (`yoda_database_indexes`).
 
 ## 1. Convert the configuration
@@ -139,3 +139,25 @@ catalog needs no restore unless you want the exact previous state.
 `apt upgrade` (or `dnf upgrade`) brings patch releases of the channel in `yoda.yml`'s repository
 (2.1.x), then `sudo -u irods yoda-admin zone upgrade`. With the collection that is one play. A new
 minor release is a channel change in the repository definition.
+
+## Publication
+
+The published data stays where it is: the landing pages in `/var/www/landingpages` and the
+metadata in `/var/www/moai/metadata` on the public server keep their paths, and so do DOIs and
+`org_*` AVUs. `config import-ansible` converts the DataCite settings (`datacite_*`), the public
+host and the landing page theme, and reads the playbook's publication keys:
+
+- `upload_priv_key` (the provider's key, base64) is the secret `publication_ssh_key`: write it with
+  `base64 -d | yoda-admin secrets set publication_ssh_key`. Keeping it means the public server
+  needs no change to accept the provider.
+- `upload_pub_key` goes into `public.inbox_authorized_keys`.
+- `publication.public_host_key` is new: pin the public server's host key with
+  `yoda-admin publication hostkey` on that server (or `ssh-keyscan -t ed25519` once, checked by hand).
+  The packages never fetch a host key themselves.
+
+On the public server: install `yoda-public` with the same `yoda.yml`, stop and disable the
+playbook's Apache vhost for the public site and its moai cron entry, then point your TLS proxy at
+`public.listen` (127.0.0.1:8083). The OAI-PMH database is rebuilt from the metadata files by the
+first harvest (`yoda-admin public harvest`); its default is now SQLite in `/var/lib/yoda/public`
+(`public.oai_database: postgresql` keeps a PostgreSQL database). Check the result with
+`yoda-admin check --publication` on both hosts.

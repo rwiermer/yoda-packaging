@@ -264,6 +264,8 @@ def main(argv: List[str] = None) -> int:
     ch = sub.add_parser("check", help="conformance and health report")
     ch.add_argument("--zone", action="store_true", help="also query the zone version")
     ch.add_argument("--http", action="store_true", help="also probe the public portal URL")
+    ch.add_argument("--publication", action="store_true",
+                    help="also check DataCite, the SSH inbox and the public web server (network)")
     ch.add_argument("--json", action="store_true")
 
     a = ap.parse_args(argv)
@@ -405,5 +407,5 @@ def main(argv: List[str] = None) -> int:
 
     if a.cmd == "check":
         raw = cfgmod.load(paths.ETC)
-        return check.report(check.checks(raw, a.zone, a.http), a.json)
+        return check.report(check.checks(raw, a.zone, a.http, a.publication), a.json)
     return 2
