@@ -81,16 +81,47 @@ code2=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/assets/img/
 echo "info: static probes /static -> $code, /assets -> $code2"
 kill %1 2>/dev/null || true; sleep 1
 
+echo "== yoda-davrods with the upstream DavRODS package (needs the iRODS repository for irods-runtime)"
+if [ "$TARGET" = noble ]; then
+  if [ -f /build/ca.crt ]; then cp /build/ca.crt /tmp/ca.crt; chmod 644 /tmp/ca.crt; echo 'Acquire::https::CAInfo "/tmp/ca.crt";' > /etc/apt/apt.conf.d/99ca; fi
+  apt-get install -y -qq gnupg >/dev/null 2>&1
+  curl -fsSL $( [ -f /tmp/ca.crt ] && echo --cacert /tmp/ca.crt ) https://packages.irods.org/irods-signing-key.asc \
+    | gpg --dearmor > /usr/share/keyrings/irods.gpg
+  echo "deb [arch=amd64 signed-by=/usr/share/keyrings/irods.gpg] https://packages.irods.org/apt/ noble main" > /etc/apt/sources.list.d/irods.list
+  apt-get update -qq >/dev/null
+  apt-get install -y -qq irods-runtime=5.0.2-0~noble /dist/davrods-*.deb /dist/yoda-davrods_*.deb >/tmp/dav.log 2>&1 \
+    || { tail -20 /tmp/dav.log; fail "install yoda-davrods"; }
+else
+  dnf -q -y install epel-release >/dev/null   # irods-runtime needs fmt and spdlog from EPEL
+  rpm --import https://packages.irods.org/irods-signing-key.asc
+  curl -fsSL -o /etc/yum.repos.d/renci-irods.yum.repo https://packages.irods.org/renci-irods.yum.repo
+  dnf -q -y install irods-runtime-5.0.2 /dist/davrods-*.rpm /dist/yoda-davrods-*.rpm >/tmp/dav.log 2>&1 \
+    || { tail -20 /tmp/dav.log; fail "install yoda-davrods"; }
+fi
+pass "yoda-davrods installed with davrods and irods-runtime"
+[ -f /etc/yoda/generated/davrods/httpd.conf ] && [ -f /etc/yoda/generated/davrods/head.html ] \
+  && [ -f /var/lib/yoda/davrods/lockdb_locallock ] && pass "postinst rendered httpd.conf and HTML, created the lock database"
+grep -q 'href="https://portal.yoda.test/' /etc/yoda/generated/davrods/head.html && pass "DavRODS HTML points at the portal URL"
+su -s /bin/sh yoda-davrods -c "YODA_DAVRODS_RUN_DIR=/tmp/davrods-run yoda-admin davrods run" >/tmp/davrods.log 2>&1 &
+for i in $(seq 1 30); do
+  hdr=$(curl -s -o /dev/null -D - http://127.0.0.1:8081/ || true)
+  echo "$hdr" | grep -q "^HTTP/1.1 401" && break; sleep 1
+done
+echo "$hdr" | grep -q '^HTTP/1.1 401' && echo "$hdr" | grep -qi 'WWW-Authenticate: Basic realm="DAV"' \
+  && pass "DavRODS runs as yoda-davrods and asks for iRODS credentials (HTTP 401, realm DAV)" \
+  || { cat /tmp/davrods.log; fail "DavRODS did not answer"; }
+kill %2 2>/dev/null || pkill -f "davrods/httpd.conf" || true; sleep 1
+
 echo "== jobs"
 yoda-admin jobs list | grep -q "copy-to-vault" && pass "job catalogue ($(yoda-admin jobs list | grep -c ' on$') enabled)"
 
 echo "== reinstall is idempotent, remove keeps configuration and secrets"
 if [ "$TARGET" = noble ]; then
   apt-get install -y -qq --reinstall /dist/yoda-admin_*.deb /dist/yoda-ruleset_*.deb /dist/yoda-portal_*.deb >/dev/null 2>&1
-  apt-get remove -y -qq yoda-portal yoda-ruleset yoda-admin >/dev/null 2>&1
+  apt-get remove -y -qq yoda-davrods yoda-portal yoda-ruleset yoda-admin >/dev/null 2>&1
 else
   dnf -q -y reinstall /dist/yoda-admin-*.rpm /dist/yoda-ruleset-*.rpm /dist/yoda-portal-*.rpm >/dev/null 2>&1
-  dnf -q -y remove yoda-portal yoda-ruleset yoda-admin >/dev/null 2>&1
+  dnf -q -y remove yoda-davrods yoda-portal yoda-ruleset yoda-admin >/dev/null 2>&1
 fi
 [ -f /etc/yoda/yoda.d/10-site.yml ] && [ -f /etc/yoda/secrets/flask_secret_key ] && [ ! -e /usr/share/yoda/portal/app.py ] \
   && pass "removed code, kept /etc/yoda configuration and secrets"

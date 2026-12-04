@@ -27,6 +27,18 @@ fetch yoda-ruleset "$YODA_RULESET_REF" yoda-ruleset
 fetch yoda-portal "$YODA_PORTAL_REF" yoda-portal
 fetch yoda "$YODA_ANSIBLE_REF" yoda
 
+# Upstream DavRODS package for this distro, checksum-verified, published next to ours.
+dav_tag="${DAVRODS_VERSION//-/_}"
+case "$TARGET" in
+  noble) dav_file="davrods-${DAVRODS_VERSION}.deb"; dav_sum="$DAVRODS_DEB_SHA256" ;;
+  el9)   dav_file="davrods-${dav_tag}-1.rpm"; dav_sum="$DAVRODS_RPM_SHA256" ;;
+esac
+if [ ! -f "$SRC/$dav_file" ] || ! echo "$dav_sum  $SRC/$dav_file" | sha256sum -c --quiet; then
+  curl -fsSL -o "$SRC/$dav_file" "https://github.com/UtrechtUniversity/davrods/releases/download/$dav_tag/$dav_file"
+fi
+echo "$dav_sum  $SRC/$dav_file" | sha256sum -c --quiet
+cp "$SRC/$dav_file" "$OUT/"
+
 # Optional: an extra CA the build container must trust (a TLS-intercepting proxy).
 CA_ARGS=()
 if [ -n "${BUILD_CA_BUNDLE:-}" ]; then CA_ARGS=(-v "$BUILD_CA_BUNDLE:/build/ca.crt:ro"); fi

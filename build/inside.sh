@@ -56,6 +56,18 @@ sed -e '1{/ansible_managed/d}' -e 's/{{ *irods_default_resc *}}/@DEFAULT_RESC@/g
 cp "$S/yoda/roles/irods_genquery/files/genquery.py" "$ST/ruleset/genquery.py"
 if grep -q '{{' "$ST/ruleset/core.re.in"; then echo "core.re.j2 has unhandled template variables" >&2; exit 1; fi
 
+echo "== yoda-davrods (Yoda configuration for DavRODS $DAVRODS_VERSION)"
+D="$ST/davrods/usr/share/yoda/davrods"
+mkdir -p "$D"
+for f in head header footer; do
+  sed -e '1{/ansible_managed/d}' "$S/yoda/roles/yoda_davrods/templates/$f.html.j2" > "$D/$f.html.in"
+done
+if grep -h -o '{{[^}]*}}' "$D"/*.html.in | grep -v -E 'yoda_portal_fqdn|yoda_davrods_logo_link'; then
+  echo "DavRODS HTML templates have unhandled variables" >&2; exit 1
+fi
+python3 "$P/build/lockdb-from-hexdump.py" "$S/yoda/roles/yoda_davrods/defaults/main.yml" "$D/lockdb_empty"
+echo "$VER" > "$D/VERSION"
+
 echo "== yoda-portal $YODA_PORTAL_REF (Python $($PY_PORTAL -V))"
 W="$ST/portal/usr/share/yoda/portal"
 mkdir -p "$W"
@@ -72,7 +84,7 @@ find "$ST" -name __pycache__ -type d -prune -exec rm -rf {} +
 echo "== packages ($PKG)"
 export PKG_ARCH=$ARCH
 cd "$P/nfpm"
-for c in yoda-admin yoda-ruleset yoda-portal; do
+for c in yoda-admin yoda-ruleset yoda-portal yoda-davrods; do
   nfpm pkg --packager "$PKG" --config "$c.yaml" --target /build/out/ >/dev/null
 done
 chown -R "${HOST_UID:-0}" /build/out

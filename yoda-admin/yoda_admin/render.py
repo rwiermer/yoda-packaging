@@ -247,7 +247,7 @@ def link_themes(dest: str) -> List[str]:
 
 
 def render_all(raw: Dict[str, Any], components: List[str], version: str) -> List[str]:
-    """Render for the installed components ('ruleset', 'portal'). Returns changed files."""
+    """Render for the installed components ('ruleset', 'portal', 'davrods'). Returns changed files."""
     full = cfgmod.with_defaults(raw)
     changed = []
     if "ruleset" in components:
@@ -262,6 +262,14 @@ def render_all(raw: Dict[str, Any], components: List[str], version: str) -> List
             p = os.path.join(paths.GENERATED, "ruleset", "core.re")
             if _write(p, core_re, 0o644):
                 changed.append(p)
+    if "davrods" in components:
+        from . import davrods
+        g = davrods.gen_dir()
+        files = {"httpd.conf": davrods.httpd_conf(full),
+                 "irods_environment.json": davrods.irods_environment(full), **davrods.html(full)}
+        for name, content in files.items():
+            if _write(os.path.join(g, name), content, 0o644):
+                changed.append(os.path.join(g, name))
     if "portal" in components:
         p = os.path.join(paths.GENERATED, "portal", "flask.cfg")
         if _write(p, flask_cfg(full, version), 0o644):

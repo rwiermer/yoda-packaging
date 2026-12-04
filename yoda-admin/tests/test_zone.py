@@ -40,7 +40,7 @@ def test_migrations_run_once_in_order(irods):
     zone.upgrade(full)
     assert not any(a[0].endswith("group-manager-setup.sh") for a in irods.log)
     sets = [a[-1] for a in irods.log if a[:2] == ["imeta", "set"] and a[4] == zone.VERSION_ATTR]
-    assert sets == ["2", "3"]
+    assert sets == [str(n) for n in range(2, zone.LATEST + 1)]
 
 
 def test_held_lock_blocks_a_second_upgrade(irods):
@@ -92,3 +92,52 @@ def test_instance_avus_follow_config(irods):
 def test_migration_numbers_are_unique_and_increasing():
     nums = [n for n, _t, _f in zone.MIGRATIONS]
     assert nums == sorted(set(nums)) and nums[0] == 1
+
+
+def test_home_access_anonymous_user_and_empty_public_removed(irods):
+    zone.upgrade(cfgmod.with_defaults({}))
+    assert "anonymous" in irods.users
+    assert ("/tempZone/home", "read", "public") in irods.acls
+    assert ("/tempZone/home", "read", "anonymous") in irods.acls
+    assert "/tempZone/home/public" not in irods.colls
+    assert irods.sq == {"keepThisOne"}
+
+
+def test_non_empty_public_collection_is_kept(irods):
+    irods.colls.add("/tempZone/home/public/data")
+    zone.upgrade(cfgmod.with_defaults({}))
+    assert "/tempZone/home/public" in irods.colls
+
+
+def test_pam_grid_configuration(irods):
+    zone.upgrade(cfgmod.with_defaults({"zone": {"auth_scheme": "pam_password", "pam_password_min_time": 3600}}))
+    assert irods.grid[("authentication", "password_min_time")] == "3600"
+    assert zone.upgrade(cfgmod.with_defaults({"zone": {"auth_scheme": "pam_password",
+                                                       "pam_password_min_time": 3600}})).changed == []
+
+
+def test_native_auth_leaves_grid_configuration(irods):
+    zone.upgrade(cfgmod.with_defaults({"zone": {"auth_scheme": "native"}}))
+    assert irods.grid == {}
+
+
+def test_token_database_created_once(irods, monkeypatch):
+    from yoda_admin import secrets
+    from conftest import write
+    write(os.path.join(paths.SECRETS, "token_database_password"), "pw\n", 0o600)
+    tool = os.path.join(paths.RULESET_ROOT, "tools", "setup_tokens.sh")
+    write(tool, "#!/bin/sh\nread pw; [ \"$pw\" = pw ] && touch \"$1\"\n", 0o755)
+    os.makedirs(paths.RULESET_VAR, exist_ok=True)
+    from fake_irods import REAL_RUN as real_run
+    monkeypatch.setattr(zone.subprocess, "run",
+                        lambda args, **kw: real_run(args, **kw) if args[0] == tool else irods(args, **kw))
+    full = cfgmod.with_defaults({"features": {"tokens": True}})
+    c = zone.upgrade(full)
+    assert "token database" in c.changed
+    assert os.path.exists(os.path.join(paths.RULESET_VAR, "accesstokens.db"))
+    assert "token database" not in zone.upgrade(full).changed
+
+
+def test_token_database_needs_secret(irods):
+    with pytest.raises(zone.ZoneError, match="token_database_password"):
+        zone.upgrade(cfgmod.with_defaults({"features": {"tokens": True}}))

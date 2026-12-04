@@ -35,6 +35,7 @@ SCHEMA: Dict[str, Dict[str, tuple]] = {
         "ca_certificate_file": (str, None),  # default: the distro CA bundle
         "ssl_verify_server": (str, "cert"),
         "service_account": (str, "irods"),
+        "pam_password_min_time": (int, 1209600),
     },
     "urls": {
         "portal": (str, "portal.yoda.test"),
@@ -90,6 +91,18 @@ SCHEMA: Dict[str, Dict[str, tuple]] = {
         "revision_cleanup": (bool, True),
         "data_package_archive": (bool, False),
         "inactivity_notification": (bool, False),
+        "rum": (bool, True),
+    },
+    "davrods": {
+        # Plain HTTP behind the edge proxy (TLS, HSTS and bot protection are the edge's job).
+        "listen": (str, "127.0.0.1:8081"),
+        "anonymous_listen": (str, "127.0.0.1:8082"),   # "" disables anonymous read-only access
+        "auth_scheme": (str, None),                       # Native | PAM; default follows zone.auth_scheme
+        "auth_ttl_hours": (int, 336),
+        "exposed_root": (str, "Home"),
+        "logo_link": (str, "https://www.uu.nl"),
+        "trusted_proxies": (list, ["127.0.0.1"]),
+        "threads": (int, 25),
     },
     # Escape hatch: any rules_uu.cfg key, validated against the installed ruleset.
     "ruleset": {},
@@ -167,6 +180,9 @@ def with_defaults(cfg: Dict[str, Any]) -> Dict[str, Any]:
     z = out["zone"]
     z["research_resource"] = z["research_resource"] or z["default_resource"]
     z["vault_resource"] = z["vault_resource"] or z["default_resource"]
+    d = out["davrods"]
+    if not d["auth_scheme"]:
+        d["auth_scheme"] = "Native" if z["auth_scheme"] == "native" else "PAM"
     if not z["ca_certificate_file"]:
         z["ca_certificate_file"] = next((f for f in DISTRO_CA_BUNDLES if os.path.exists(f)), DISTRO_CA_BUNDLES[0])
     return out
@@ -253,6 +269,12 @@ def validate(cfg: Dict[str, Any], ruleset_root: Optional[str] = None) -> List[st
     full = with_defaults(cfg)
     if full["zone"]["auth_scheme"] not in AUTH_SCHEMES:
         errors.append(f"zone.auth_scheme: must be one of {', '.join(AUTH_SCHEMES)}")
+    if full["davrods"]["auth_scheme"] not in ("Native", "PAM"):
+        errors.append("davrods.auth_scheme: must be Native or PAM")
+    for k in ("listen", "anonymous_listen"):
+        v = full["davrods"][k]
+        if v and (":" not in v or not v.rsplit(":", 1)[1].isdigit()):
+            errors.append(f"davrods.{k}: expected host:port")
     if full["portal"]["session_cookie_samesite"] not in ("Strict", "Lax"):
         errors.append("portal.session_cookie_samesite: must be Strict or Lax")
     oidc = full["portal"].get("oidc") or {}

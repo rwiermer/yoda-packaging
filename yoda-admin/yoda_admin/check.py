@@ -44,7 +44,7 @@ def checks(raw: Dict[str, Any], with_zone: bool, with_http: bool) -> List[Result
     out.append(("secrets.present", "fail" if missing else "ok",
                 ("missing: " + ", ".join(missing)) if missing else "required secrets present"))
 
-    versions = {c: _installed(c) for c in ("ruleset", "portal", "admin")}
+    versions = {c: _installed(c) for c in ("ruleset", "portal", "davrods", "admin")}
     present = {c: v for c, v in versions.items() if v}
     distinct = {v.split("-")[0] for v in present.values()}
     out.append(("versions", "ok" if len(distinct) <= 1 else "fail",

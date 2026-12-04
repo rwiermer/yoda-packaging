@@ -110,10 +110,50 @@ def m0003_yoda_collections(c: Ctx) -> None:
         c.mkcoll(f"{c.yoda}/{name}", inherit=False, public_read=False)
 
 
+def m0004_home_access(c: Ctx) -> None:
+    """From roles/irods_icat: public and the anonymous user (anonymous DavRODS) may read /<zone>/home,
+    and the default /<zone>/home/public collection is removed when it is empty."""
+    home = f"/{c.zone}/home"
+    _rc, out, _ = c.run(["iadmin", "lu"], write=False)
+    if "anonymous#" + c.zone not in out.split():
+        c.run(["iadmin", "mkuser", "anonymous", "rodsuser"])
+        c.changed.append("user anonymous")
+    _rc, acl, _ = c.run(["ils", "-A", home], write=False)
+    for who, marker in (("public", f"g:public#{c.zone}:read"), ("anonymous", f"anonymous#{c.zone}:read")):
+        if marker not in acl:
+            c.run(["ichmod", "-M", "read", who, home])
+            c.changed.append(f"read access for {who} on {home}")
+    pub = f"{home}/public"
+    if c.exists(pub):
+        rc, listing, _ = c.run(["ils", pub], check=False, write=False)
+        if rc == 0 and len([line for line in listing.splitlines() if line.strip()]) <= 1:
+            c.run(["irmdir", pub])
+            c.changed.append(f"removed empty {pub}")
+
+
+# Specific queries iRODS ships that Yoda does not use (roles/irods_icat).
+UNUSED_SPECIFIC_QUERIES = [
+    "listQueryByAliasLike", "findQueryByAlias", "ilsLACollections", "ilsLADataObjects",
+    "listSharedCollectionsOwnedByUser", "listSharedCollectionsSharedWithUser",
+    "listUserACLForDataObjViaGroup", "listUserACLForCollectionViaGroup",
+]
+
+
+def m0005_specific_queries(c: Ctx) -> None:
+    """Remove the unused specific queries (roles/irods_icat); absent ones are fine."""
+    _rc, out, _ = c.run(["iadmin", "lsql"], check=False, write=False)
+    for q in UNUSED_SPECIFIC_QUERIES:
+        if q in out:
+            c.run(["iadmin", "rsq", q], check=False)
+            c.changed.append(f"removed specific query {q}")
+
+
 MIGRATIONS: List[Tuple[int, str, Callable[[Ctx], None]]] = [
     (1, "privilege groups", m0001_privilege_groups),
     (2, "system collections", m0002_system_collections),
     (3, "yoda collections", m0003_yoda_collections),
+    (4, "home access and anonymous user", m0004_home_access),
+    (5, "unused specific queries", m0005_specific_queries),
 ]
 LATEST = MIGRATIONS[-1][0]
 
@@ -203,6 +243,39 @@ def s_datarequest(c: Ctx) -> None:
         c.run([os.path.join(c.ruleset, "tools", "create-data-directory.sh")])
 
 
+def s_grid_config(c: Ctx) -> None:
+    """With PAM, the minimum lifetime of generated iRODS passwords (DavRODS sessions rely on it)."""
+    if c.full["zone"]["auth_scheme"] != "pam_password":
+        return
+    want = str(c.full["zone"]["pam_password_min_time"])
+    _rc, out, _ = c.run(["iadmin", "get_grid_configuration", "authentication", "password_min_time"],
+                        check=False, write=False)
+    if out.strip() != want:
+        c.run(["iadmin", "set_grid_configuration", "authentication", "password_min_time", want])
+        c.changed.append(f"grid configuration authentication.password_min_time={want}")
+
+
+def s_token_database(c: Ctx) -> None:
+    """The data access token database (tools/setup_tokens.sh), created once when tokens are enabled."""
+    if not c.full["features"]["tokens"]:
+        return
+    db = os.path.join(paths.RULESET_VAR, "accesstokens.db")
+    if os.path.exists(db):
+        return
+    from . import secrets
+    pw = secrets.read("token_database_password")
+    if pw is None:
+        raise ZoneError("features.tokens is on but the secret token_database_password is missing")
+    if c.dry_run:
+        print("    would run: setup_tokens.sh", db)
+        return
+    p = subprocess.run([os.path.join(c.ruleset, "tools", "setup_tokens.sh"), db], input=pw + "\n",
+                       text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    if p.returncode != 0:
+        raise ZoneError(f"setup_tokens.sh failed: {p.stderr.strip()}")
+    c.changed.append("token database")
+
+
 SYNC: List[Tuple[str, Callable[[Ctx], None]]] = [
     ("metadata schemas", s_schemas),
     ("terms", lambda c: s_put_once(c, "terms")),
@@ -211,6 +284,8 @@ SYNC: List[Tuple[str, Callable[[Ctx], None]]] = [
     ("file formats", lambda c: s_put_once(c, "file_formats", owner_group="priv-admin")),
     ("instance AVUs", s_config_avus),
     ("datarequest module", s_datarequest),
+    ("grid configuration", s_grid_config),
+    ("token database", s_token_database),
 ]
 
 

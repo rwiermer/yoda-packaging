@@ -9,16 +9,16 @@ from typing import Any, Dict, List
 
 import yaml
 
-from . import __version__, check, jobs, paths, portal, render, secrets, zone
+from . import __version__, check, davrods, jobs, paths, portal, render, secrets, zone
 from . import config as cfgmod
 
 
 def installed_components() -> List[str]:
-    return [c for c in ("ruleset", "portal") if os.path.exists(paths.p(f"/usr/share/yoda/{c}/VERSION"))]
+    return [c for c in ("ruleset", "portal", "davrods") if os.path.exists(paths.p(f"/usr/share/yoda/{c}/VERSION"))]
 
 
 def release_version() -> str:
-    for c in ("ruleset", "portal", "admin"):
+    for c in ("ruleset", "portal", "davrods", "admin"):
         f = paths.p(f"/usr/share/yoda/{c}/VERSION")
         if os.path.exists(f):
             with open(f) as fh:
@@ -49,6 +49,11 @@ ANSIBLE_MAP = {
     "resource_vault": ("zone", "vault_resource"),
     "irods_authentication_scheme": ("zone", "auth_scheme"),
     "irods_ssl_verify_server": ("zone", "ssl_verify_server"),
+    "pam_password_min_time": ("zone", "pam_password_min_time"),
+    "yoda_davrods_authentication_scheme": ("davrods", "auth_scheme"),
+    "yoda_davrods_authentication_ttl_hours": ("davrods", "auth_ttl_hours"),
+    "yoda_davrods_logo_link": ("davrods", "logo_link"),
+    "irods_rum_job_enabled": ("jobs", "rum"),
     "yoda_portal_fqdn": ("urls", "portal"),
     "yoda_davrods_fqdn": ("urls", "davrods"),
     "yoda_davrods_anonymous_fqdn": ("urls", "davrods_anonymous"),
@@ -142,7 +147,7 @@ def main(argv: List[str] = None) -> int:
     cs = c.add_subparsers(dest="action", required=True)
     cs.add_parser("validate")
     r = cs.add_parser("render")
-    r.add_argument("--component", action="append", choices=["ruleset", "portal"],
+    r.add_argument("--component", action="append", choices=["ruleset", "portal", "davrods"],
                    help="default: the installed components")
     cs.add_parser("show", help="effective configuration with defaults (no secrets)")
     ia = cs.add_parser("import-ansible", help="convert an Ansible group_vars file to yoda.yml")
@@ -175,6 +180,11 @@ def main(argv: List[str] = None) -> int:
     pos = po.add_subparsers(dest="action", required=True)
     pos.add_parser("run")
     pos.add_parser("command", help="print the command `run` would execute")
+
+    dv = sub.add_parser("davrods", help="run DavRODS (systemd unit and container entrypoint)")
+    dvs = dv.add_subparsers(dest="action", required=True)
+    dvs.add_parser("run")
+    dvs.add_parser("command", help="print the command `run` would execute")
 
     ch = sub.add_parser("check", help="conformance and health report")
     ch.add_argument("--zone", action="store_true", help="also query the zone version")
@@ -263,6 +273,16 @@ def main(argv: List[str] = None) -> int:
         if os.access(os.path.join(paths.GENERATED, "portal"), os.W_OK):
             render.render_all(raw, ["portal"], release_version())
         portal.run(full)
+        return 0
+
+    if a.cmd == "davrods":
+        raw = _load(a)
+        if a.action == "command":
+            print(" ".join(davrods.command()))
+            return 0
+        if os.access(davrods.gen_dir(), os.W_OK) or os.access(paths.GENERATED, os.W_OK):
+            render.render_all(raw, ["davrods"], release_version())
+        davrods.run()
         return 0
 
     if a.cmd == "check":
