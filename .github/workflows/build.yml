@@ -4,18 +4,32 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+  schedule:
+    - cron: '17 2 * * *'   # nightly full run: catches breakage from base images, mirrors and upstream
 
 permissions:
   contents: read
 
+# A new push to a pull request cancels its run in progress; runs on main all complete.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
 jobs:
   changes:
-    # Documentation alone (Markdown, docs/, LICENSE) needs no packages, images or integration
-    # tests; the unit job still runs. Any other change, a manual run, or a diff that cannot be
-    # worked out gets the full set. Skipped jobs count as passed for required checks.
+    # Which tests a pull request needs, by the files it changes:
+    #   documentation (Markdown, docs/, LICENSE)       none beyond the unit job
+    #   quickstart/, images/ and their tests           packages and quickstart
+    #   ansible/ and its tests                         packages, repository and Ansible
+    #   anything else                                  everything
+    # Pushes to main, the nightly run, a manual run, or a diff that cannot be worked out get
+    # everything, so main always has the full set. Skipped jobs count as passed for required checks.
     runs-on: ubuntu-24.04
     outputs:
-      integration: ${{ steps.diff.outputs.integration }}
+      core: ${{ steps.diff.outputs.core }}
+      quickstart: ${{ steps.diff.outputs.quickstart }}
+      ansible: ${{ steps.diff.outputs.ansible }}
+      packages: ${{ steps.diff.outputs.packages }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -26,14 +40,26 @@ jobs:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
           HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
-          integration=true
-          case "$EVENT" in pull_request|push)
-            if files="$(git diff --name-only "$BASE...$HEAD")" && [ -n "$files" ]; then
-              echo "$files"
-              if ! grep -qvE '(\.md$|^docs/|^LICENSE$)' <<<"$files"; then integration=false; fi
-            fi ;;
-          esac
-          echo "integration=$integration" | tee -a "$GITHUB_OUTPUT"
+          core=true quickstart=true ansible=true
+          if [ "$EVENT" = pull_request ] && files="$(git diff --name-only "$BASE...$HEAD")" && [ -n "$files" ]; then
+            core=false quickstart=false ansible=false
+            while IFS= read -r f; do
+              case "$f" in
+                *.md|docs/*|LICENSE) ;;
+                quickstart/*|images/*|build/build-images.sh|tests/test-quickstart.sh|tests/*-smoke.py|.trivyignore)
+                  quickstart=true ;;
+                ansible/*|tests/ansible/*|tests/test-ansible.sh)
+                  ansible=true ;;
+                *) core=true ;;
+              esac
+              echo "$f"
+            done <<<"$files"
+            if [ "$core" = true ]; then quickstart=true ansible=true; fi
+          fi
+          packages=false
+          if [ "$core$quickstart$ansible" != falsefalsefalse ]; then packages=true; fi
+          printf 'core=%s\nquickstart=%s\nansible=%s\npackages=%s\n' "$core" "$quickstart" "$ansible" "$packages" \
+            | tee -a "$GITHUB_OUTPUT"
 
   unit:
     strategy:
@@ -54,7 +80,7 @@ jobs:
   testkey:
     # A throwaway signing key, so pull requests exercise the signing and repository path too.
     needs: changes
-    if: needs.changes.outputs.integration == 'true'
+    if: needs.changes.outputs.packages == 'true'
     runs-on: ubuntu-24.04
     steps:
       - run: |
@@ -93,7 +119,8 @@ jobs:
 
   package-tests:
     # Beside the repository and the Ansible jobs, which only need the built packages.
-    needs: packages
+    needs: [changes, packages]
+    if: needs.changes.outputs.core == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -109,7 +136,8 @@ jobs:
         run: tests/test-packages.sh ${{ matrix.target }}
 
   repository:
-    needs: packages
+    needs: [changes, packages]
+    if: needs.changes.outputs.core == 'true' || needs.changes.outputs.ansible == 'true'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -142,7 +170,8 @@ jobs:
           retention-days: 3
 
   repository-tests:
-    needs: repository
+    needs: [changes, repository]
+    if: needs.changes.outputs.core == 'true'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -155,7 +184,8 @@ jobs:
 
   ansible:
     # The VM flavor: the yoda.deploy collection on a clean systemd host, from the signed repository.
-    needs: repository
+    needs: [changes, repository]
+    if: needs.changes.outputs.ansible == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -175,7 +205,8 @@ jobs:
         run: tests/test-ansible.sh ${{ matrix.target }} "$RUNNER_TEMP/repo" "$RUNNER_TEMP/repo-next"
 
   quickstart:
-    needs: packages
+    needs: [changes, packages]
+    if: needs.changes.outputs.quickstart == 'true'
     strategy:
       fail-fast: false
       matrix:
