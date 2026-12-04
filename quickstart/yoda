@@ -43,7 +43,9 @@ site_image() {
 YODA_PROVIDER_IMAGE="$(site_image)"; export YODA_PROVIDER_IMAGE="${YODA_PROVIDER_IMAGE:-$IMG}"
 if [ -n "$(plugin_names)" ]; then
   cf="${COMPOSE_FILE:-compose.yml}"
-  for n in $(plugin_names); do [ -f "plugins/$n.compose.yml" ] && cf="$cf:plugins/$n.compose.yml"; done
+  for n in $(plugin_names); do
+    case ":$cf:" in *":plugins/$n.compose.yml:"*) ;; *) if [ -f "plugins/$n.compose.yml" ]; then cf="$cf:plugins/$n.compose.yml"; fi ;; esac
+  done
   export COMPOSE_FILE="$cf"
 fi
 cmd="${1:-help}"; shift || true

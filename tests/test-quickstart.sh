@@ -66,9 +66,10 @@ print(" ".join(e["plugin_name"] for e in json.load(open("/etc/irods/server_confi
     [ "${m:-0}" -gt "$n" ] || fail "no new audit messages after the restart ($n -> ${m:-0})"
     echo "PASS audit plugin still configured and sending after a provider restart ($n -> $m messages)" ;;
   esac
+  # From here on the stack has no plugin files (./yoda would keep a COMPOSE_FILE it is given).
+  export COMPOSE_FILE=compose.yml
   ./yoda plugin remove "$PLUGIN" >/dev/null || fail "./yoda plugin remove"
   ./yoda up >/tmp/yoda-up2.log 2>&1 || { tail -5 /tmp/yoda-up2.log; fail "./yoda up after removing the plugin"; }
-  export COMPOSE_FILE=compose.yml
   wait_healthy
   engines | grep -q "${audit:-$PLUGIN}" && fail "plugin still configured after its removal: $(engines)"
   [ -z "$(docker ps -q --filter label=com.docker.compose.project=yoda --filter label=com.docker.compose.service=broker)" ] \
