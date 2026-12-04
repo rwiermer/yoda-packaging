@@ -289,7 +289,7 @@ def s_config_avus(c: Ctx) -> None:
         "org_yoda_prefix": i["prefix"],
         "org_random_id_length": str(i["random_id_length"]),
         "org_public_vhost": u["public"],
-        "org_public_host": u["public"],
+        "org_public_host": c.full["publication"]["public_host"],   # SSH target of securecopy.sh
         "org_moai_host": u["public"],
         "org_davrods_vhost": u["davrods"],
     }
@@ -297,8 +297,15 @@ def s_config_avus(c: Ctx) -> None:
         avus["org_datacite_prefix"] = i["datacite_prefix"]
     if u.get("davrods_anonymous"):
         avus["org_davrods_anonymous_vhost"] = u["davrods_anonymous"]
+    if c.full["publication"]["verbose"]:
+        avus["org_publication_verbose_mode"] = "Yes"
     for k, v in avus.items():
         c.avu_set(c.yoda, k, v)
+    # The ruleset tests for the presence of this one, so turning it off removes it.
+    old = c.avu_get(c.yoda, "org_publication_verbose_mode")
+    if old is not None and "org_publication_verbose_mode" not in avus:
+        c.run(["imeta", "rm", "-C", c.yoda, "org_publication_verbose_mode", old])
+        c.changed.append("removed AVU org_publication_verbose_mode")
 
 
 def s_datarequest(c: Ctx) -> None:

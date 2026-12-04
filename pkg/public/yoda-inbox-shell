@@ -1,0 +1,72 @@
+#!/usr/bin/python3 -I
+"""Forced command of the publication inbox (sshd ForceCommand / authorized_keys command=).
+
+The provider's tools/securecopy.sh runs exactly three remote commands per file:
+    mkdir -p <dir>        scp -t <file>        chmod go+r <file>
+(scp from OpenSSH 9 uses the SFTP subsystem instead of `scp -t`). Anything else is refused,
+and every path must resolve, symlinks included, to inside one of the two inbox roots.
+"""
+import os
+import shlex
+import sys
+
+ROOTS = [r.rstrip("/") for r in os.environ.get(
+    "YODA_INBOX_ROOTS", "/var/www/landingpages:/var/www/moai/metadata").split(":") if r]
+SFTP_SERVERS = ("/usr/lib/openssh/sftp-server", "/usr/libexec/openssh/sftp-server")
+# SFTP requests scp never needs: no deleting, renaming or linking.
+SFTP_DENY = "remove,rmdir,rename,posix-rename,symlink,hardlink,lsetstat"
+
+
+def refuse(why):
+    sys.stderr.write(f"yoda-inbox: refused: {why}\n")
+    sys.exit(1)
+
+
+def inside(path):
+    if not path.startswith("/") or "\0" in path:
+        refuse(f"not an absolute path: {path!r}")
+    if ".." in path.split("/"):
+        refuse(f"'..' in {path!r}")
+    real = os.path.realpath(path)
+    for r in ROOTS:
+        rr = os.path.realpath(r)
+        if real == rr or real.startswith(rr + "/"):
+            return path
+    refuse(f"{path!r} is outside {', '.join(ROOTS)}")
+
+
+def main():
+    os.umask(0o022)
+    original = os.environ.get("SSH_ORIGINAL_COMMAND", "")
+    if not original:
+        refuse("interactive login")
+    try:
+        args = shlex.split(original)
+    except ValueError as e:
+        refuse(f"cannot parse command: {e}")
+    if not args:
+        refuse("empty command")
+    cmd = args[0]
+    if os.path.basename(cmd) in ("sftp-server", "internal-sftp"):
+        server = next((s for s in SFTP_SERVERS if os.path.exists(s)), None)
+        if server is None:
+            refuse("no sftp-server on this host")
+        os.chdir(ROOTS[0])
+        os.execv(server, [server, "-u", "022", "-P", SFTP_DENY])
+    if cmd == "true" and len(args) == 1:          # yoda-admin check --publication
+        sys.exit(0)
+    if cmd == "mkdir" and len(args) == 3 and args[1] == "-p":
+        os.execv("/bin/mkdir", ["mkdir", "-p", "--", inside(args[2])])
+    if cmd == "chmod" and len(args) == 3 and args[1] == "go+r":
+        os.execv("/bin/chmod", ["chmod", "go+r", "--", inside(args[2])])
+    if cmd == "scp":
+        flags = [a for a in args[1:-1]]
+        if len(args) >= 3 and "-t" in flags and all(f in ("-t", "-d", "-v", "-p", "--") for f in flags):
+            target = inside(args[-1])
+            scp = "/usr/bin/scp"
+            os.execv(scp, ["scp"] + [f for f in flags if f != "--"] + ["--", target])
+    refuse(f"command not allowed: {original!r}")
+
+
+if __name__ == "__main__":
+    main()

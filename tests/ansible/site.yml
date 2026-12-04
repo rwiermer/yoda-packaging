@@ -10,4 +10,9 @@ yoda_config:
     ca_certificate_file: /etc/yoda/tls/ca.crt
   urls: {portal: portal.yoda.test, davrods: data.yoda.test, public: public.yoda.test}
   features: {notifications: false}
+  # Publication on the same host, DOIs from a local DataCite mock (datacite-mock.py, inside.sh).
+  instance: {datacite_prefix: "10.0000"}
+  publication: {enabled: true}
+  datacite: {mode: mock, url: "http://127.0.0.1:8099"}
+  public: {oai_admin_email: admin@yoda.test}
 # yoda_config_dropins (with this host's address for anonymous WebDAV) come from inside.sh.

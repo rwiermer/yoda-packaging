@@ -25,6 +25,14 @@
     create_home: false
     shell: /bin/bash
 
+# Publication: secrets init makes the provider's SSH key (publication_ssh_key) with ssh-keygen,
+# and tools/securecopy.sh runs ssh and scp.
+- name: OpenSSH client (publication)
+  ansible.builtin.package:
+    name: "{{ 'openssh-client' if ansible_facts['os_family'] == 'Debian' else 'openssh-clients' }}"
+    state: present
+  when: yoda_effective.publication.enabled
+
 # Now that the account exists: the secrets it reads become readable for its group (yoda-admin
 # decides which; see the config role).
 - name: Secrets the iRODS service account reads

@@ -1,8 +1,15 @@
 #!/usr/bin/env bash
 set -euo pipefail
+umask 022     # docker exec may hand over 0000; a world-writable /etc/yoda would fail sshd's StrictModes
 pass() { echo "PASS $*"; }
 fail() { echo "FAIL $*"; exit 1; }
 for i in $(seq 1 30); do systemctl is-system-running 2>/dev/null | grep -qE 'running|degraded' && break; sleep 1; done
+# Non-root logins (the inbox over SSH) wait for /run/nologin to go, as on a booted host.
+systemctl start systemd-user-sessions.service 2>/dev/null || true
+# EL keeps /etc/shadow at mode 0000. On the EL9 CI runner PAM's account check then cannot read it
+# ("Authentication service cannot retrieve authentication info"; see the runuser change in the
+# roles), which refuses the inbox's SSH login. Real hosts read it; 0400 root is what Ubuntu has.
+[ "$(stat -c %a /etc/shadow)" != 0 ] || chmod 0400 /etc/shadow
 # Behind a TLS-intercepting proxy (local runs only), trust its CA for downloads.
 if [ -f /build/ca.crt ]; then
   if [ -d /etc/pki/ca-trust/source/anchors ]; then cp /build/ca.crt /etc/pki/ca-trust/source/anchors/ && update-ca-trust
@@ -20,6 +27,9 @@ rm -f p.csr ext.cnf ca.srl ca.key; chmod 600 provider.key; cd /
 
 # The site's repository URL is file:///srv/repo; publishing a release = pointing it elsewhere.
 ln -sfn /srv/repo-current /srv/repo
+
+# DataCite for publication: a local mock (site.yml points datacite.url at it).
+systemd-run -q --unit datacite-mock python3 /test/datacite-mock.py 8099
 
 export ANSIBLE_COLLECTIONS_PATH=/collections ANSIBLE_STDOUT_CALLBACK=default ANSIBLE_FORCE_COLOR=0
 # DavRODS reaches iRODS at zone.host, so the provider sees it coming from one of this host's
@@ -57,6 +67,41 @@ code="$(curl -s -X PROPFIND -H 'Depth: 0' -o /dev/null -w '%{http_code}' http://
 [ "$code" = 207 ] || { echo "permitted: $IPS"; journalctl -n 300 --no-pager 2>/dev/null | grep -iE 'anonymous|client.addr|error' | tail -15
   journalctl -u yoda-davrods -n 15 --no-pager 2>/dev/null; fail "anonymous WebDAV (HTTP $code)"; }
 pass "anonymous WebDAV answers"
+
+echo "== publication: the provider's SSH path to the inbox, landing page and OAI-PMH"
+for s in yoda-moai yoda-moai-update.timer; do
+  systemctl is-active --quiet "$s" || { journalctl -u "${s%.timer}" --no-pager | tail -20; fail "$s not active"; }
+done
+grep -q '^  public_host_key: ssh-ed25519 ' /etc/yoda/yoda.d/60-publication-keys.yml || fail "host key not pinned"
+grep -q "$(yoda-admin publication pubkey | awk '{print $2}')" /etc/yoda/generated/public/inbox_authorized_keys   || fail "the provider's key is not in the inbox's authorized keys"
+pass "yoda-moai and its harvest timer active; keys pinned both ways"
+# Exactly what the ruleset runs for a publication (tools/securecopy.sh as the iRODS service account).
+SC=/var/lib/irods/msiExecCmd_bin/securecopy.sh
+printf '<html><body>10.0000/VM-TEST-1</body></html>\n' > /tmp/VM-TEST-1.html
+cp /test/fixtures/publication.json /tmp/VM-TEST-1.json; chmod 644 /tmp/VM-TEST-1.*
+( cd / && runuser -u irods -- "$SC" /tmp/VM-TEST-1.html public.yoda.test inbox /var/www/landingpages/vm-test/VM/TEST-1.html \
+  && runuser -u irods -- "$SC" /tmp/VM-TEST-1.json public.yoda.test inbox /var/www/moai/metadata/vm-test/VM/TEST-1.json ) \
+  > /tmp/securecopy.log 2>&1 || { cat /tmp/securecopy.log; journalctl -u ssh -u sshd -n 20 --no-pager
+  { echo "-- PAM account state"; ls -l /run/nologin /etc/nologin /etc/shadow; systemctl is-system-running
+    getent passwd inbox; grep '^inbox:' /etc/shadow; chage -l inbox; grep -v '^#' /etc/pam.d/sshd | grep account
+    journalctl -n 60 --no-pager | grep -iE 'pam|sshd|nologin' | tail -15; } 2>&1 || true
+  fail "securecopy.sh as irods"; }
+pass "securecopy.sh as irods: landing page and metadata copied to inbox@public.yoda.test (host key pinned)"
+! (cd / && runuser -u irods -- ssh inbox@public.yoda.test rm -rf /var/www/landingpages) 2>/dev/null \
+  && [ -d /var/www/landingpages/vm-test ] || fail "the inbox ran a command outside its shell"
+pass "the inbox refuses other commands"
+curl -s http://127.0.0.1:8083/vm-test/VM/TEST-1.html | grep -q 10.0000/VM-TEST-1 || fail "landing page not served"
+pass "landing page served on public.listen"
+systemctl start yoda-moai-update.service || { journalctl -u yoda-moai-update --no-pager | tail -20; fail "OAI-PMH harvest"; }
+oai() { curl -s -H 'Host: public.yoda.test' -H 'X-Forwarded-Proto: https' "http://127.0.0.1:8083/oai/oai?$1"; }
+oai 'verb=GetRecord&metadataPrefix=oai_datacite&identifier=oai:10.0000/VM-TEST-1' | grep -q 'identifierType="DOI">10.0000/VM-TEST-1<' \
+  || { oai 'verb=Identify' | head -20; fail "OAI-PMH has no record for 10.0000/VM-TEST-1"; }
+pass "OAI-PMH GetRecord after the harvest"
+yoda-admin check --publication > /tmp/checkpub.log 2>&1; cat /tmp/checkpub.log | grep -E 'publication|public\.' || true
+grep -qE '^\[FAIL\] (publication\.(datacite|inbox)|public\.)' /tmp/checkpub.log && fail "yoda-admin check --publication"
+grep -q '^\[OK  \] publication.inbox' /tmp/checkpub.log && grep -q '^\[OK  \] public.oai' /tmp/checkpub.log \
+  || fail "yoda-admin check --publication: inbox or OAI-PMH not checked"
+pass "yoda-admin check --publication: DataCite (mock), inbox and public web server"
 
 echo "== second run changes nothing"
 run > /tmp/run2.log 2>&1 || { tail -40 /tmp/run2.log; fail "second run"; }
@@ -177,12 +222,12 @@ if [ -d /srv/repo-next ]; then
   run -e yoda_package_cache_valid_time=0 > /tmp/run4.log 2>&1 || { tail -40 /tmp/run4.log; fail "update run"; }
   after="$(yoda-admin --version)"
   [ "$after" != "$before" ] || fail "update run left $before"
-  for p in yoda-admin yoda-ruleset yoda-pam yoda-portal yoda-davrods; do
+  for p in yoda-admin yoda-ruleset yoda-pam yoda-portal yoda-davrods yoda-public; do
     if command -v dpkg-query >/dev/null; then v="$(dpkg-query -W -f '${Version}' "$p")"; else v="$(rpm -q --qf '%{VERSION}-%{RELEASE}' "$p")"; fi
     echo "$v" | grep -q -- "-$(echo "$after" | sed -E 's/.*release [0-9.]+-([0-9]+).*/\1/')" || fail "$p not updated ($v)"
   done
   grep -q "RUNNING HANDLER \[yoda.deploy.config : yoda restart all\]" /tmp/run4.log || fail "no restart after the update"
-  for s in irods postgresql yoda-portal yoda-davrods yoda-jobs; do systemctl is-active -q "$s" || fail "$s not active after the update"; done
+  for s in irods postgresql yoda-portal yoda-davrods yoda-jobs yoda-moai; do systemctl is-active -q "$s" || fail "$s not active after the update"; done
   su irods -s /bin/bash -c "yoda-admin check --zone" > /tmp/check.log 2>&1 || { cat /tmp/check.log; fail "yoda-admin check after the update"; }
   run --check -e yoda_package_cache_valid_time=0 > /tmp/check5.log 2>&1 && [ "$(changed /tmp/check5.log)" = 0 ] || { grep -B3 -A8 '^changed:' /tmp/check5.log | head -40; fail "drift after the update"; }
   pass "update: $before -> $after, services restarted, zone healthy, check mode clean"

@@ -5,3 +5,4 @@ quickstart/config/
 quickstart/src/
 __pycache__/
 *.pyc
+images/datacite-mock/src/

@@ -1,0 +1,13 @@
+[Unit]
+Description=Yoda public host: load new published metadata into moai (update_moai)
+
+[Service]
+Type=oneshot
+User=yoda-moai
+Group=yoda-moai
+SupplementaryGroups=inbox
+ExecStart=/usr/bin/yoda-admin public harvest
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/yoda/public
+PrivateTmp=true

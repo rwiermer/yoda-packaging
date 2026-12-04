@@ -32,6 +32,7 @@ if [ -n "${YODA_PORTAL_SRC:-}" ]; then
   DEV_SRC+=(-v "$(cd "$YODA_PORTAL_SRC" && pwd):/build/sources/yoda-portal:ro"); echo "portal from $YODA_PORTAL_SRC"
 else fetch yoda-portal "$YODA_PORTAL_REF" yoda-portal; fi
 fetch yoda "$YODA_ANSIBLE_REF" yoda
+fetch yoda-moai "$YODA_MOAI_REF" yoda-moai
 
 # Upstream DavRODS package for this distro, checksum-verified, published next to ours.
 dav_tag="${DAVRODS_VERSION//-/_}"

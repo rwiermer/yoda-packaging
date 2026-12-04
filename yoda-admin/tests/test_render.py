@@ -204,3 +204,68 @@ def test_irods_component_needs_the_service_account(root):
 def test_flask_cfg_reloads_templates_only_in_development(root):
     assert flask_namespace(cfgmod.with_defaults({"environment": "development"}))["TEMPLATES_AUTO_RELOAD"] is True
     assert flask_namespace(cfgmod.with_defaults({}))["TEMPLATES_AUTO_RELOAD"] is False
+
+
+PUB = {"publication": {"enabled": True, "public_host": "inbox.internal", "public_ssh_port": 2222,
+                       "public_host_key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGl1YmxpY2F0aW9uLXRlc3Qta2V5LWZvci15b2Rh"},
+       "datacite": {"mode": "test", "username": "UU.YODA", "publisher": "UU"},
+       "instance": {"datacite_prefix": "10.80000"}}
+
+
+def test_datacite_settings_only_with_publication(root):
+    write(os.path.join(paths.SECRETS, "datacite_password"), "dc\n", 0o600)
+    cfg = parse_cfg(render.rules_uu_cfg(cfgmod.with_defaults(PUB)))
+    assert cfg["datacite_rest_api_url"] == "https://api.test.datacite.org"
+    assert cfg["datacite_username"] == "UU.YODA"
+    assert cfg["datacite_publisher"] == "UU"
+    assert cfg["datacite_tls_verify"] == "true"
+    assert cfg["datacite_password"] == "dc"
+    off = parse_cfg(render.rules_uu_cfg(cfgmod.with_defaults({})))
+    assert "datacite_rest_api_url" not in off and "datacite_username" not in off
+
+
+def test_mock_mode_needs_no_datacite_secret(root):
+    cfg = parse_cfg(render.rules_uu_cfg(cfgmod.with_defaults(
+        {"publication": {"enabled": True}, "datacite": {"mode": "mock"}})))
+    assert cfg["datacite_rest_api_url"] == "http://datacite-mock:8080"
+    assert cfg["datacite_password"] == "mock"
+
+
+@pytest.fixture
+def service_account(root, monkeypatch, tmp_path):
+    """The iRODS service account is the user running the tests, with its home under the root."""
+    import pwd
+    home = "/var/lib/irods"
+    me = pwd.getpwuid(os.getuid())
+    acct = pwd.struct_passwd((me.pw_name, "x", me.pw_uid, me.pw_gid, "", home, "/bin/sh"))
+    monkeypatch.setattr(render.pwd, "getpwnam", lambda _n: acct)
+    return str(root) + home
+
+
+def test_publication_ssh_files(service_account):
+    from yoda_admin import secrets
+    secrets.init()
+    full = cfgmod.with_defaults(PUB)
+    changed = render.publication_files(full)
+    key = os.path.join(service_account, ".ssh", "yoda_publication")
+    dropin = paths.p(render.SSH_DROPIN)
+    known = os.path.join(paths.GENERATED, "publication", "known_hosts")
+    assert set(changed) == {os.path.dirname(key), key, dropin, known}
+    assert stat.S_IMODE(os.stat(key).st_mode) == 0o600
+    assert stat.S_IMODE(os.stat(os.path.dirname(key)).st_mode) == 0o700
+    assert open(key).read() == secrets.read("publication_ssh_key") + "\n"
+    text = open(dropin).read()
+    assert "Match host inbox.internal localuser irods" in text
+    assert "Port 2222" in text and "StrictHostKeyChecking yes" in text
+    assert "IdentityFile /var/lib/irods/.ssh/yoda_publication" in text
+    assert open(known).read().startswith("[inbox.internal]:2222 ssh-ed25519 AAAA")
+    assert render.publication_files(full) == []                         # converged
+    assert render.publication_files(full, dry_run=True) == []
+    off = render.publication_files(cfgmod.with_defaults({}))             # turned off: removed
+    assert set(off) == {key, dropin, known} and not os.path.exists(key)
+
+
+def test_known_hosts_on_port_22_has_no_brackets(root):
+    full = cfgmod.with_defaults({"publication": dict(PUB["publication"], public_ssh_port=22)})
+    assert render.known_hosts_line(full).startswith("inbox.internal ssh-ed25519 ")
+    assert render.known_hosts_line(cfgmod.with_defaults({})) == ""

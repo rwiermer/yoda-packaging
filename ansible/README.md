@@ -15,6 +15,8 @@ The roles never write the files `yoda-admin` generates, and they read settings b
 | `yoda.deploy.provider` | iRODS 5 provider, the Yoda ruleset and PAM stack, first-time zone setup, `zone upgrade`, jobs |
 | `yoda.deploy.portal` | The portal service (HTTP on `portal.listen`, behind your TLS proxy) |
 | `yoda.deploy.davrods` | DavRODS (HTTP on `davrods.listen`/`anonymous_listen`, behind your TLS proxy) |
+| `yoda.deploy.public` | The public host: landing pages and OAI-PMH (HTTP on `public.listen`, behind your TLS proxy), the harvest timer and the SSH inbox (system sshd, user `inbox`) |
+| `yoda.deploy.publication_keys` | Pins the publication SSH keys both ways: the provider's key on the inbox, the inbox's host key on the provider |
 
 TLS termination, bot protection and OS hardening stay with your own proxy and baseline; the
 quickstart's `Caddyfile` and Anubis policies are the reference.
@@ -49,6 +51,35 @@ yoda_config_dropins:
 
 Details, secrets, plugins of your own and iRODS upgrades: [docs/plugins.md](../docs/plugins.md).
 `yoda_microservices` is deprecated (the catalog has Yoda's microservices).
+
+## Publication
+
+With `publication.enabled: true` in `yoda_config`, published data packages get a DOI from
+DataCite, a landing page and an OAI-PMH record on the public host. Set the DataCite account in
+`yoda_config` (`datacite.username`, `datacite.publisher`, `instance.datacite_prefix`) and its
+password as the secret `datacite_password` in `yoda_secrets`; see
+[configuration.md](../docs/configuration.md#publication).
+
+- **One host** (`yoda.deploy.single_host`): the public host runs on the provider host. Point
+  `urls.public` (for example `public.yoda.example.org`) at it; the provider reaches its own inbox
+  over SSH at that name, so it must resolve on the host too. Set `yoda_local_public: false` to
+  leave the public host out (and add it with `multi_host.yml` instead).
+- **Separate public host** (`yoda.deploy.multi_host`): the provider in group `yoda`, the public
+  host in group `yoda_public`, both with the same `yoda_config`. The provider connects to
+  `publication.public_host` (default: the host name of `urls.public`) on port
+  `publication.public_ssh_port` (22): allow that from the provider only.
+
+`yoda.deploy.publication_keys` reads `yoda-admin publication pubkey` on the provider and
+`yoda-admin publication hostkey` on the public host (its system sshd's ed25519 key) and writes
+both into `/etc/yoda/yoda.d/60-publication-keys.yml` on each, so nobody copies keys by hand and
+`ssh-keyscan` is never needed. To pin them yourself, set `publication.public_host_key` and
+`public.inbox_authorized_keys` in `yoda_config` and leave the role out. The provider's key is the
+secret `publication_ssh_key`: generated on the host, or set it in `yoda_secrets` (for example
+the key of an existing Yoda, see [migrating.md](../docs/migrating.md)).
+
+On EL9 the public web server and the inbox run unconfined (systemd services and an SSH forced
+command), so no SELinux changes are needed; firewalld allows SSH by default, and the role opens a
+non-standard `publication.public_ssh_port` (`yoda_public_firewall: false` to leave the firewall alone).
 
 ## Day to day: drift checks and updates
 

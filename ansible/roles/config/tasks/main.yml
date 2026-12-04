@@ -17,6 +17,7 @@
 - name: Directories
   ansible.builtin.file: {path: "{{ item.path }}", state: directory, mode: "{{ item.mode }}"}
   loop:
+    - {path: /etc/yoda, mode: "0755"}          # sshd refuses the inbox keys below a writable directory
     - {path: /etc/yoda/yoda.d, mode: "0755"}
     - {path: /etc/yoda/tls, mode: "0755"}
 
