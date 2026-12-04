@@ -3,7 +3,7 @@
 # iRODS restarts too when a render changed its own files (server_config.json, /etc/irods/tls).
 - name: yoda restart services
   ansible.builtin.shell: |
-    svc="yoda-portal yoda-davrods yoda-jobs"
+    svc="yoda-portal yoda-davrods yoda-jobs yoda-moai"
     case "$RENDERED" in *"/etc/irods/"*) svc="irods $svc" ;; esac
     units=$(for u in $svc; do systemctl cat "$u" >/dev/null 2>&1 && echo "$u"; done)
     [ -z "$units" ] || systemctl try-restart $units
@@ -12,6 +12,6 @@
 
 - name: yoda restart all
   ansible.builtin.shell: |
-    units=$(for u in irods yoda-portal yoda-davrods yoda-jobs; do systemctl cat "$u" >/dev/null 2>&1 && echo "$u"; done)
+    units=$(for u in irods yoda-portal yoda-davrods yoda-jobs yoda-moai; do systemctl cat "$u" >/dev/null 2>&1 && echo "$u"; done)
     [ -z "$units" ] || systemctl try-restart $units
   listen: yoda restart after update

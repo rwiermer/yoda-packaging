@@ -1,0 +1,44 @@
+- name: yoda-public and OpenSSH server
+  ansible.builtin.package:
+    name: [yoda-public, openssh-server]
+    state: present     # updates: yoda.deploy.config
+  notify: [restart yoda-moai, reload sshd]
+
+# postinst renders on the first install; this keeps the files in line on every run (also when
+# the config role ran before the package was there).
+- name: Public host files from yoda.yml (settings.ini, inbox keys, sshd drop-in, landing assets)
+  ansible.builtin.command: yoda-admin config render --component public{{ ' --check' if ansible_check_mode else '' }}
+  check_mode: false
+  register: _render_public
+  changed_when: "'changed: none' not in _render_public.stdout"
+  notify: [restart yoda-moai, reload sshd]
+
+- name: SSH server
+  ansible.builtin.systemd_service:
+    name: "{{ 'ssh' if ansible_facts['os_family'] == 'Debian' else 'sshd' }}"
+    state: started
+    enabled: true
+
+# The provider reaches the inbox over SSH. firewalld (EL9 default) allows ssh already; this only
+# adds a non-standard port. Landing pages and OAI-PMH stay on public.listen for your TLS proxy.
+- name: Is firewalld running?
+  ansible.builtin.command: systemctl is-active firewalld
+  check_mode: false
+  register: _firewalld
+  failed_when: false
+  changed_when: false
+  when: yoda_public_firewall
+
+- name: Inbox SSH port open in firewalld
+  ansible.builtin.command: firewall-cmd --permanent --add-port={{ _port }}/tcp
+  register: _fw
+  changed_when: "'ALREADY_ENABLED' not in _fw.stderr"
+  vars: {_port: "{{ yoda_effective.publication.public_ssh_port }}"}
+  when: yoda_public_firewall and _firewalld.rc | default(1) == 0 and _port | int != 22
+  notify: reload firewalld
+
+- name: Public web server (landing pages, OAI-PMH)
+  ansible.builtin.systemd_service: {name: yoda-moai, state: started, enabled: true, daemon_reload: true}
+
+- name: OAI-PMH harvest of new metadata (every minute)
+  ansible.builtin.systemd_service: {name: yoda-moai-update.timer, state: started, enabled: true}

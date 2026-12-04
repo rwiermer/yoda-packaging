@@ -374,7 +374,12 @@ def main(argv: List[str] = None) -> int:
             key = secrets.ssh_public_key("publication_ssh_key")
             what = "publication_ssh_key"
         else:
-            key = secrets.ssh_public_key("public_inbox_host_key") or _system_host_key()
+            # Packages: the system sshd serves the inbox (its drop-in is there), so its host key
+            # counts. The container's inbox runs its own sshd with public_inbox_host_key.
+            if os.path.exists(paths.p(public.SSHD_DROPIN)):
+                key = _system_host_key()
+            else:
+                key = secrets.ssh_public_key("public_inbox_host_key") or _system_host_key()
             what = "public_inbox_host_key (or /etc/ssh/ssh_host_ed25519_key.pub)"
         if not key:
             print(f"no {what} on this host: run `yoda-admin secrets init`", file=sys.stderr)

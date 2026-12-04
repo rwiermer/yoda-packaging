@@ -24,7 +24,7 @@ if [ -n "${BUILD_CA_BUNDLE:-}" ]; then SECRET=(--secret "id=extra_ca,src=$BUILD_
 DOCKER_BUILDKIT=1 $DOCKER build -q "${SECRET[@]}" --build-arg BASE="$BASE" -t "$NAME" -f "$HERE/tests/ansible/Dockerfile" "$HERE/tests/ansible" >/dev/null
 $DOCKER rm -f "$NAME" >/dev/null 2>&1 || true
 trap '[ -n "${KEEP:-}" ] || $DOCKER rm -f "$NAME" >/dev/null 2>&1' EXIT
-$DOCKER run -d --name "$NAME" --hostname provider.yoda.test --privileged --cgroupns=host -v /sys/fs/cgroup:/sys/fs/cgroup:rw \
+$DOCKER run -d --name "$NAME" --hostname provider.yoda.test --add-host public.yoda.test:127.0.0.1 --privileged --cgroupns=host -v /sys/fs/cgroup:/sys/fs/cgroup:rw \
   --tmpfs /run:exec --tmpfs /run/lock "${CA[@]}" -v "$REPO:/srv/repo-current:ro" "${NEXT[@]}" \
   -v "$HERE/ansible:/collections/ansible_collections/yoda/deploy:ro" -v "$HERE/tests/ansible:/test:ro" \
   "$NAME" >/dev/null

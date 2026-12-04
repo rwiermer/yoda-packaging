@@ -107,3 +107,20 @@ def test_publication_pubkey_command(root, capsys):
     assert cli.main(["publication", "pubkey"]) == 0
     assert capsys.readouterr().out.startswith("ssh-ed25519 ")
     assert cli.main(["publication", "hostkey"]) == 0
+
+
+def test_publication_hostkey_prefers_system_sshd_on_packages(root, capsys):
+    """With the inbox drop-in of the packages, the system sshd's key is the one to pin."""
+    import os
+    from yoda_admin import public, secrets, paths
+    secrets.init()
+    os.makedirs(paths.p("/etc/ssh/sshd_config.d"), exist_ok=True)
+    with open(paths.p("/etc/ssh/ssh_host_ed25519_key.pub"), "w") as fh:
+        fh.write("ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAISYSTEM root@host\n")
+    capsys.readouterr()
+    assert cli.main(["publication", "hostkey"]) == 0
+    assert "SYSTEM" not in capsys.readouterr().out          # container: the secret
+    with open(paths.p(public.SSHD_DROPIN), "w") as fh:
+        fh.write("Match User inbox\n")
+    assert cli.main(["publication", "hostkey"]) == 0
+    assert capsys.readouterr().out.strip() == "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAISYSTEM"
