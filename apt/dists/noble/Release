@@ -1,0 +1,20 @@
+Architectures: amd64
+Codename: noble
+Components: 2.1
+Date: Fri, 04 Dec 2026 15:28:48 +0000
+Description: Yoda core packages
+Label: Yoda
+Origin: yoda-packaging
+Suite: noble
+MD5Sum:
+ d53b9c753aabde322197218d6c4c6e28             5093 2.1/binary-amd64/Packages
+ e5252995932717d118b9bb85789ffe3b             2278 2.1/binary-amd64/Packages.gz
+SHA1:
+ e0a911a8e1899b9904a96c2d85e35179e1608300             5093 2.1/binary-amd64/Packages
+ cc1f01850aa9d96137f4f5b00630ff93b5d1e069             2278 2.1/binary-amd64/Packages.gz
+SHA256:
+ e60577202c9a615ea4eecef2b2af18651987d5330e05adccac3aaab3bde2db92             5093 2.1/binary-amd64/Packages
+ 49abbbb64dab128c7ece6902e07fae07f9a7116b7dfd3c297d9d5fb7cef5a894             2278 2.1/binary-amd64/Packages.gz
+SHA512:
+ 54cea81d442653cc84e8097dbcb521de4b59c4a61da7f4af3771a4de1dbb051020c04f7b8cb0c8e06c69eb186ae4bd79e7d680a9d05cf2ea974fdd3e50bcb9f6             5093 2.1/binary-amd64/Packages
+ eebcd92eae00d48f3d87c1473fd299df07a2a24a17b54b0f7c662a3877917335c20f2aa31077d9846ee7c784b536a14b69222a4023c14fcb3e134f3996e0036f             2278 2.1/binary-amd64/Packages.gz

@@ -1,2 +1,0 @@
-- name: restart yoda-portal
-  ansible.builtin.systemd_service: {name: yoda-portal, state: restarted}

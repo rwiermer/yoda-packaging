@@ -1,2 +1,0 @@
-- name: restart yoda-davrods
-  ansible.builtin.systemd_service: {name: yoda-davrods, state: restarted}

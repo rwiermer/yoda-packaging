@@ -1,6 +1,0 @@
-- name: yoda-portal
-  ansible.builtin.package: {name: yoda-portal, state: present}   # updates: yoda.deploy.config
-  notify: restart yoda-portal
-
-- name: Portal service
-  ansible.builtin.systemd_service: {name: yoda-portal, state: "{{ yoda_portal_state }}", enabled: true}

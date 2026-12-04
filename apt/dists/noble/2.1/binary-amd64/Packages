@@ -1,0 +1,108 @@
+Package: davrods
+Architecture: amd64
+Version: 5.0.2-1.5.4
+Priority: optional
+Section: httpd
+Maintainer: Utrecht University Yoda Team <yoda@uu.nl>
+Installed-Size: 1585
+Depends: apache2 (>= 2.4), irods-runtime (= 5.0.2)
+Filename: pool/2.1/davrods-5.0.2-1.5.4.deb
+Size: 632258
+MD5sum: 0e4ecee276454c69d87e04b27e8230f3
+SHA1: b9fbfafb3901b05f6c157255610649a456a9533d
+SHA256: 2b0c32c4aea590933cb11d425a76c48bfaceb7ef946c5f4fdee859413b84b16b
+SHA512: 5922fd7c82580cc1e937ff66d72f734ec8c1a7c142052847e1ab8369c332c95a995e40824cc47df9ae2c5f3b55228b74620ca4136d065f598c3c581b24aa5582
+Description: A DAV level 2 compliant Apache interface to iRODS
+ The davrods httpd module provides a DAV level 2 compliant interface to iRODS in
+ the form of a mod_dav plugin.
+
+Package: yoda-admin
+Architecture: all
+Version: 2.1.4-1
+Priority: optional
+Maintainer: yoda-packaging project
+Installed-Size: 94
+Depends: python3 (>= 3.9), python3-yaml
+Filename: pool/2.1/yoda-admin_2.1.4-1_all.deb
+Size: 30248
+MD5sum: 60d0834cf95f3b4bcf0eb6d400c25e55
+SHA1: 4d3f44bf93a905ca17295b1876b3217cbe2f95a7
+SHA256: 8dc7b2d512941174905517081a1b8e6aadb0334f6c68997b77f53bb566c77042
+SHA512: 19bc643943c6159ffc0dfd7c99f070f940a3e52da5a7ec086005322ccd097c66ba8451718c85643b7137340fd98777c7959198e2b37b879bdc79f24224a9a0d3
+Homepage: https://github.com/UtrechtUniversity/yoda
+Description: Yoda administration tool: renders the configuration of all Yoda core components from
+ /etc/yoda/yoda.yml, bootstraps and migrates the iRODS zone, runs the scheduled jobs
+ and checks an installation against the supported configurations.
+
+Package: yoda-davrods
+Architecture: all
+Version: 2.1.4-1
+Priority: optional
+Maintainer: yoda-packaging project
+Installed-Size: 37
+Depends: yoda-admin (= 2.1.4-1), davrods (= 5.0.2-1.5.4), apache2-bin, media-types
+Filename: pool/2.1/yoda-davrods_2.1.4-1_all.deb
+Size: 16488
+MD5sum: 52b21d0b707649073e537db08b44a721
+SHA1: 61bf9619de7134f83aa15b57337877e2697b8cf6
+SHA256: de2b70bea9e2b3e876bf8684dea202e451397ebfa0690edb7c0870e0ad4be3a7
+SHA512: a4c131a87f1c82cda0a291c338b5be485a65baeffd4949a346c21991382dfcf4df0b1c8cc7fab9c7dc01910ed6f1d89980706a2d62e328c486f1f1f31341d58f
+Homepage: https://github.com/UtrechtUniversity/davrods
+Description: Yoda configuration for DavRODS (WebDAV access to iRODS): its own Apache httpd instance,
+ yoda-davrods.service on ports 8081 (authenticated) and 8082 (anonymous, read-only) behind a
+ TLS reverse proxy. The settings come from /etc/yoda/yoda.yml (section davrods).
+
+Package: yoda-pam
+Architecture: amd64
+Version: 2.1.4-1
+Priority: optional
+Maintainer: yoda-packaging project
+Installed-Size: 203
+Depends: yoda-admin (= 2.1.4-1), yoda-ruleset (= 2.1.4-1), libpython3.12t64, python3-requests, libpam-modules
+Filename: pool/2.1/yoda-pam_2.1.4-1_amd64.deb
+Size: 84864
+MD5sum: fd683060f9b8f1111ab01c9b8a5fd801
+SHA1: b06b1cadee37fc6dee7854a3dbeee435e2b7d6f3
+SHA256: 567e811d38f1e5b2fad03dfa2b8c9ea25c098ce1c8f17dc47c4d31dce5295fdb
+SHA512: cc9eaae63cc04c9a9f3500a0925252fbc5fbf861b9f13f75f1ddc8dd552b4405fc5ccca430e107c4a89a2e715aa4d6ef9765d0a64e27f59a2959179c6b88f231
+Homepage: https://github.com/UtrechtUniversity/yoda
+Description: PAM stack of the Yoda iRODS provider for zone.auth_scheme pam_password: sign-in with
+ OIDC access tokens from the portal, data access tokens (WebDAV, iCommands) and external
+ users. /etc/pam.d/irods is generated from /etc/yoda/yoda.yml by yoda-admin.
+
+Package: yoda-portal
+Architecture: amd64
+Version: 2.1.4-1
+Priority: optional
+Maintainer: yoda-packaging project
+Installed-Size: 62858
+Depends: yoda-admin (= 2.1.4-1), python3.12, libpython3.12t64, apache2-bin, libmagic1
+Filename: pool/2.1/yoda-portal_2.1.4-1_amd64.deb
+Size: 20218854
+MD5sum: bdf80b110f8d842136754bbc8d38017a
+SHA1: eca2f78da2e45eca618273b3319bf8823bb90132
+SHA256: 1ab24226ee6148344f2866d8677435e159eda836d619620e45c2480711475a07
+SHA512: 63ebc97ab555f1776cfb8d498a55307502539473cd9ff8c606a8a4ebb2a98964217d1fa3c47fc44ea85112dbd9ffca7b1b61725838fc2715a7934c99f9f943a0
+Homepage: https://github.com/UtrechtUniversity/yoda-portal
+Description: Yoda portal (UtrechtUniversity/yoda-portal v2.1.4) with a prebuilt virtualenv.
+ Runs as yoda-portal.service on port 8080 behind a TLS reverse proxy.
+
+Package: yoda-ruleset
+Architecture: amd64
+Version: 2.1.4-1
+Priority: optional
+Maintainer: yoda-packaging project
+Installed-Size: 33545
+Depends: yoda-admin (= 2.1.4-1), python3, libmagic1
+Recommends: irods-rule-engine-plugin-python
+Filename: pool/2.1/yoda-ruleset_2.1.4-1_amd64.deb
+Size: 10578332
+MD5sum: 0adf781f728e66a2b9c9e064d0d65794
+SHA1: 8f2e217edea83b82b0e747d9b07f7695e2801fdd
+SHA256: 745d06c02cc552fcf19943b0dbc395ac02c0bff910d228c81acf33a482d845bc
+SHA512: 5c7812b7bb7253b43876f765173ea68b389b3d0d76919b59d554eaf4446569a764ac49082fc2459a1dc8d8aa6aed817f3e3a9a7a3e49ea37edb82001a6dd6563
+Homepage: https://github.com/UtrechtUniversity/yoda-ruleset
+Description: Yoda iRODS ruleset (UtrechtUniversity/yoda-ruleset v2.1.4) with its Python
+ dependencies vendored, the compiled iRODS rule language rule base and the Yoda core.re.
+ Install on every iRODS provider and resource server of a Yoda zone.
+
