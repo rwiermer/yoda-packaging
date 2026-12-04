@@ -10,6 +10,7 @@
 # ./yoda demo                                   add demo users, groups and sample data (docs/quickstart.md)
 # ./yoda compose <args>                         docker compose with this stack's files (dev mode too)
 # ./yoda dev up|sync|test|debugpy|off           run local source trees in the stack (docs/development.md)
+# ./yoda theme new|use|check|css                develop and test a portal theme (docs/portal-themes.md)
 set -euo pipefail
 cd "$(dirname "$0")"
 self="$PWD/$(basename "$0")"
@@ -88,7 +89,7 @@ init)
   DAV_PORT="${DAV_PORT:-$PORT}"; ANON_PORT="${ANON_PORT:-$DAV_PORT}"
   sfx() { [ "$1" = 443 ] || printf ':%s' "$1"; }
   if [ -e config/yoda.yml ]; then echo "config/ exists; not overwriting"; exit 1; fi
-  mkdir -p config/yoda.d config/secrets config/tls
+  mkdir -p config/yoda.d config/secrets config/tls config/themes
   sed -e "s/@DOMAIN@/$DOMAIN/g" -e "s/@PORTAL_PORT@/$(sfx "$PORT")/" -e "s/@DAVRODS_PORT@/$(sfx "$DAV_PORT")/" \
     -e "s/@ANONYMOUS_PORT@/$(sfx "$ANON_PORT")/" yoda.yml.example > config/yoda.yml
   printf '# Host port of iRODS; the portal and WebDAV ports are in urls: in yoda.yml.\nYODA_IRODS_PORT=%s\n' \
@@ -146,6 +147,8 @@ up)
   prof=(); [ -d config/oidc ] && prof=(--profile oidc)
   # The portal always mounts this secret; it stays empty without OIDC.
   [ -e config/secrets/oidc_client_secret ] || install -m 0600 /dev/null config/secrets/oidc_client_secret
+  # Portal themes of this site, mounted at /etc/yoda/themes (docs/portal-themes.md).
+  install -d -m 0755 config/themes
   if [ ${#wait[@]} -gt 0 ]; then echo "Starting Yoda. The first start bootstraps the zone and takes a minute or two."; fi
   # Each container renders its configuration from yoda.yml at start, and Compose does not see a
   # change in a mounted file: restart them when yoda.yml or yoda.d/ changed since the last up.
@@ -261,6 +264,134 @@ ENV
     unset COMPOSE_FILE
     exec "$self" up "$@" ;;
   *) echo "usage: ./yoda dev up [--ruleset DIR] [--portal DIR] | sync | test [unit|ruleset|portal|integration <pattern>] | debugpy | off"; exit 2 ;;
+  esac ;;
+theme)
+  # Develop and test a portal theme in config/themes/<name> (docs/portal-themes.md).
+  need_config
+  sub="${1:-help}"; shift || true
+  running() { [ -n "$(docker compose ps -q portal 2>/dev/null)" ] || { echo "The stack is not running: ./yoda up"; exit 1; }; }
+  pexec() { docker compose exec -T portal "$@"; }
+  okname() { [[ "${1:-}" =~ ^[A-Za-z0-9_-]+$ ]] || { echo "a theme name is letters, digits, - and _ only"; exit 2; }; }
+  active() { pexec cat /var/lib/yoda/portal/config/admin_settings.json 2>/dev/null \
+    | sed -n 's/.*"YODA_THEME": *"\([^"]*\)".*/\1/p'; }
+  # Wait until the portal answers again after a restart of its processes.
+  wait_portal() {
+    for _ in $(seq 1 60); do
+      pexec /usr/lib/yoda/portal/venv/bin/python -c 'import urllib.request as u; u.urlopen("http://127.0.0.1:8080/user/gate", timeout=5)' \
+        >/dev/null 2>&1 && return 0; sleep 1
+    done; echo "the portal did not come back: ./yoda logs portal"; exit 1; }
+  case "$sub" in
+  new)
+    okname "${1:-}"; name="$1"; shift; from=
+    [ "${1:-}" = --from ] && { okname "${2:-}"; from="$2"; }
+    running
+    dst="config/themes/$name"
+    [ -e "$dst" ] && { echo "$dst exists"; exit 1; }
+    mkdir -p "$dst"
+    if [ -n "$from" ]; then
+      pexec test -d "/var/lib/yoda/portal/themes/$from" || { rmdir "$dst"; echo "no theme $from in the portal"; exit 1; }
+      pexec tar -C "/var/lib/yoda/portal/themes/$from/" -cf - . | tar -C "$dst" -xf - --no-same-owner
+      echo "$dst: a copy of $from"
+    else
+      # The page signed-out visitors see first: the usual first change. Copy more as you need them.
+      pexec cat /usr/share/yoda/portal/general/templates/general/index_not_authenticated.html \
+        > "$dst/index_not_authenticated.html"
+      mkdir -p "$dst/static/img" "$dst/static/css"
+      echo "$dst: a starter with index_not_authenticated.html (the signed-out home page)"
+    fi
+    chmod -R a+rX "$dst"
+    echo "Next: ./yoda theme use $name, then edit and reload the page. ./yoda theme check $name tests it." ;;
+  use)
+    okname "${1:-}"; name="$1"; running
+    # The portal links the themes it can use at start; restart it once for a theme it does not know yet.
+    if [ "$name" != uu ] && ! pexec test -d "/var/lib/yoda/portal/themes/$name"; then
+      [ -d "config/themes/$name" ] || { echo "no theme $name in config/themes/ or the portal"; exit 1; }
+      echo "linking the new theme: restarting the portal"
+      docker compose restart portal >/dev/null 2>&1
+    fi
+    # The theme the admin page saved wins over portal.theme in yoda.yml: set it where the portal reads it.
+    pexec /usr/lib/yoda/portal/venv/bin/python -c 'import json, sys
+p = "/var/lib/yoda/portal/config/admin_settings.json"
+try: d = json.load(open(p))
+except FileNotFoundError: d = {}
+d["YODA_THEME"] = sys.argv[1]; json.dump(d, open(p, "w"))' "$name"
+    # A graceful Apache restart starts fresh portal processes, with a clean template cache.
+    pexec kill -USR1 1
+    wait_portal
+    echo "theme $name is active. Signed-in users sign in again." ;;
+  check)
+    running
+    name=; case "${1:-}" in ""|-*) ;; *) name="$1"; shift ;; esac
+    name="${name:-$(active)}"; name="${name:-uu}"; okname "$name"
+    shots=; extra=()
+    while [ $# -gt 0 ]; do case "$1" in
+      --screenshots) shots="$2"; shift 2 ;;
+      --users) extra+=(--users "$2"); shift 2 ;;
+      --dark) extra+=(--dark); shift ;;
+      *) echo "usage: ./yoda theme check [NAME] [--screenshots DIR [--dark]] [--users rods,researcher,...]"; exit 2 ;; esac; done
+    since="$(date -u +%Y-%m-%dT%H:%M:%SZ)"; rc=0
+    if [ "$name" != uu ]; then
+      echo "== lint"
+      pexec /usr/lib/yoda/portal/venv/bin/python -I - "$name" < dev/theme-lint.py || rc=1
+    fi
+    echo "== pages"
+    tdir=-; [ -d "config/themes/$name" ] && tdir="config/themes/$name"
+    demo=; [ -e config/demo_user_password ] || echo "(no demo users: only anonymous and rods. Add them with ./yoda demo)"
+    [ -e config/demo_user_password ] && demo=config/demo_user_password
+    args=("https://$(url portal)" "$tdir" config/secrets/irods_admin_password ${demo:+"$demo"} ${extra[@]+"${extra[@]}"})
+    if [ -n "$shots" ]; then
+      # Screenshots need a browser: Python with requests and playwright on this machine.
+      python3 -c 'import requests, playwright' 2>/dev/null || { echo "--screenshots needs Python with requests and \
+playwright on this machine: python3 -m pip install requests playwright && python3 -m playwright install chromium"; exit 1; }
+      python3 dev/theme-check.py "${args[@]}" --screenshots "$shots" || rc=1
+    elif python3 -c 'import requests' 2>/dev/null; then
+      python3 dev/theme-check.py "${args[@]}" || rc=1
+    else
+      # No requests here: the portal image has it. On the host network, to reach the edge as a browser does.
+      docker run --rm --network host --user "$(id -u):$(id -g)" -v "$PWD:/q:ro" -w /q --entrypoint /usr/lib/yoda/portal/venv/bin/python \
+        "${YODA_REGISTRY:-}yoda-portal:$VERSION" -I dev/theme-check.py "${args[@]}" || rc=1
+    fi
+    echo "== portal log since the check started"
+    # One line per distinct error: the failing URL and the exception, without the stack traces.
+    errs="$(docker compose logs --since "$since" --no-log-prefix portal 2>&1 | sed -E 's/^\[[^]]*\] \[wsgi:error\] \[[^]]*\] \[[^]]*\] //' \
+      | grep -E '^\[[^]]*\] ERROR in |^(jinja2\.exceptions\.)?[A-Za-z_.]*(Error|Exception|Undefined): ' \
+      | sed -E 's/^\[[^]]*\] //' | grep -vE "^(KeyError: 'cache'|AttributeError: 'Cache' object)" | sort | uniq -c | sort -rn | head -20 || true)"
+    if [ -n "$errs" ]; then
+      echo "$errs"; rc=1; echo "FAIL errors in the portal log (above, with counts). The tracebacks: ./yoda logs portal"
+    else
+      echo "PASS no tracebacks"
+    fi
+    [ "$rc" = 0 ] && echo "THEME CHECK PASSED ($name)" || echo "THEME CHECK FAILED ($name)"
+    exit "$rc" ;;
+  css)
+    # Compile static/css/yoda-portal.css from scss/ in the theme, the way upstream builds its themes,
+    # with the portal's Bootstrap and Yoda SCSS. No Node.js on this machine: it runs in a container.
+    okname "${1:-}"; name="$1"; shift; running
+    t="$PWD/config/themes/$name"; [ -d "$t" ] || { echo "no theme config/themes/$name"; exit 1; }
+    cache="$PWD/config/dev/sass"; mkdir -p "$cache/src"
+    # The portal's SCSS sources (static/src), from the running portal: packaged or your dev tree.
+    pexec tar -C /usr/share/yoda/portal/static/src --exclude=node_modules -cf - . | tar -C "$cache/src" -xf - --no-same-owner
+    if [ ! -d "$t/scss" ]; then
+      mkdir -p "$t/scss" "$t/static/css"
+      sed -e 's#^// sass .*#// Built by ./yoda theme css: static/css/yoda-portal.css#' -e 's#@import "uu/variables";#@import "variables";#' \
+        "$cache/src/build_uu.scss" > "$t/scss/build.scss"
+      cp "$cache/src/uu/variables.scss" "$t/scss/_variables.scss"
+      echo "config/themes/$name/scss: build.scss and _variables.scss (copies of the default UU theme). Change the colours in _variables.scss."
+    fi
+    ca=(); [ -n "${BUILD_CA_BUNDLE:-}" ] && ca=(-v "$BUILD_CA_BUNDLE:/ca.crt:ro" -e NODE_EXTRA_CA_CERTS=/ca.crt)
+    watch=(); [ "${1:-}" = --watch ] && watch=(--watch)
+    docker run --rm ${watch[@]+-it} --user "$(id -u):$(id -g)" -e HOME=/cache -e npm_config_update_notifier=false \
+      ${ca[@]+"${ca[@]}"} -v "$cache:/cache" -v "$t:/theme" -w /cache node:22-alpine sh -c '
+      set -e
+      if ! cmp -s src/package-lock.json package-lock.json || [ ! -d node_modules/bootstrap ]; then
+        cp src/package.json src/package-lock.json . && npm ci --silent --no-audit --no-fund
+        npm install --silent --no-save --no-audit --no-fund sass@1.77.8
+      fi
+      exec node_modules/.bin/sass --load-path=/cache/src --load-path=/cache --style=compressed --quiet-deps '"${watch[*]:-}"' \
+        /theme/scss/build.scss /theme/static/css/yoda-portal.css'
+    chmod a+r "$t/static/css/yoda-portal.css"*
+    echo "config/themes/$name/static/css/yoda-portal.css built: reload the page" ;;
+  *) echo "usage: ./yoda theme new NAME [--from THEME] | use NAME | check [NAME] [--screenshots DIR [--dark]] [--users U,...] | css NAME [--watch]"; exit 2 ;;
   esac ;;
 *) sed -n '2,/^set -euo/{/^#/p;}' "$self"; exit 2 ;;
 esac
