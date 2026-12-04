@@ -14,7 +14,7 @@ portal virtualenv, the TLS edge and the configuration that `yoda-admin` renders 
 
 - Docker with Compose v2, `git` and `make`.
 - To build packages and images: `nfpm`
-  (`go install github.com/goreleaser/nfpm/v2/cmd/nfpm@v2.49.0`).
+  (`build/install-nfpm.sh` installs the release pinned in `versions.env` into `~/.local/bin`).
 - `python3` with `pytest` and `pyyaml` for the `yoda-admin` unit tests.
 - Optional: an editor with a Debug Adapter Protocol client, such as VS Code with the Python extension.
 

@@ -43,11 +43,7 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
-        with:
-          go-version: stable
-          cache: false
-      - run: go install github.com/goreleaser/nfpm/v2/cmd/nfpm@v2.49.0
+      - run: build/install-nfpm.sh
       - name: Signing key
         env:
           KEY: ${{ secrets.YODA_SIGNING_KEY }}
