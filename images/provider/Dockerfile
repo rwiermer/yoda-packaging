@@ -3,8 +3,9 @@
 FROM ubuntu:24.04
 ARG IRODS_VERSION=5.0.2
 ARG IRODS_PLUGIN_VERSION=5.0.1
-ARG IRODS_UU_MSVC_VERSION=1.3.1
-ARG IRODS_SUDO_MSVC_VERSION=1.0.0
+# Optional iRODS plugins from the catalog (plugins/, `yoda-admin plugins list`), space-separated:
+# build/build-images.sh --plugins audit-amqp. Yoda's own microservices are always installed.
+ARG IRODS_PLUGINS=""
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 ENV DEBIAN_FRONTEND=noninteractive
 
@@ -23,17 +24,21 @@ RUN --mount=type=secret,id=extra_ca,required=false \
         irods-runtime=${IRODS_VERSION}-0~noble irods-icommands=${IRODS_VERSION}-0~noble \
         irods-server=${IRODS_VERSION}-0~noble irods-database-plugin-postgres=${IRODS_VERSION}-0~noble \
         irods-rule-engine-plugin-python=${IRODS_PLUGIN_VERSION}-0+${IRODS_VERSION}~noble >/dev/null && \
-    cd /tmp && \
-    wget -q "${WGETCA[@]}" "https://github.com/UtrechtUniversity/irods-uu-microservices/releases/download/v${IRODS_UU_MSVC_VERSION}/irods-uu-microservices-${IRODS_VERSION}-${IRODS_UU_MSVC_VERSION}-0.deb" && \
-    wget -q "${WGETCA[@]}" "https://github.com/UtrechtUniversity/irods-sudo-microservices/releases/download/${IRODS_VERSION}_${IRODS_SUDO_MSVC_VERSION}/irods-sudo-microservices-${IRODS_VERSION}-${IRODS_SUDO_MSVC_VERSION}-1.deb" && \
-    apt-get install -y -qq ./irods-*-microservices-*.deb >/dev/null && rm -f /tmp/*.deb && \
     printf '[PostgreSQL]\nDescription=PostgreSQL\nDriver=/usr/lib/x86_64-linux-gnu/odbc/psqlodbcw.so\n' > /tmp/odbc.txt && \
     odbcinst -i -d -r < /tmp/odbc.txt >/dev/null && rm /tmp/odbc.txt && \
     rm -rf /var/lib/apt/lists/* "$CA"
 
-# The Yoda core, from the same packages the VM flavor installs.
+# The Yoda core, from the same packages the VM flavor installs. Then the plugins of the catalog
+# that comes with yoda-admin: Yoda's microservices (checksum-verified) and any IRODS_PLUGINS, as
+# the Ansible provider role installs them.
 COPY dist/yoda-admin_*.deb dist/yoda-ruleset_*.deb dist/yoda-pam_*.deb /tmp/pkgs/
-RUN apt-get update -qq && apt-get install -y -qq /tmp/pkgs/*.deb >/dev/null && rm -rf /tmp/pkgs /var/lib/apt/lists/* && \
+RUN --mount=type=secret,id=extra_ca,required=false \
+    apt-get update -qq && apt-get install -y -qq /tmp/pkgs/*.deb >/dev/null && rm -rf /tmp/pkgs && \
+    if [ -s /run/secrets/extra_ca ]; then \
+      cat /etc/ssl/certs/ca-certificates.crt /run/secrets/extra_ca > /tmp/ca-all.crt; export SSL_CERT_FILE=/tmp/ca-all.crt; \
+      echo 'Acquire::https::CAInfo "/tmp/ca-all.crt";' > /etc/apt/apt.conf.d/99-build-ca; fi; \
+    yoda-admin plugins install ${IRODS_PLUGINS} >/dev/null && \
+    rm -rf /var/lib/apt/lists/* /etc/apt/apt.conf.d/99-build-ca /tmp/ca-all.crt /tmp/yoda-plugins-* && \
     rm -f /etc/yoda/secrets/*
 COPY entrypoint.sh /usr/lib/yoda/provider/entrypoint.sh
 

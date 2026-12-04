@@ -85,9 +85,14 @@ fi
 rm -f /etc/irods/setup_provider.json
 chown -R irods:irods /etc/irods /var/lib/irods/.irods
 
-log "hooking the Yoda ruleset into iRODS"
+log "hooking the Yoda ruleset into iRODS (rule engines and irods.plugins from yoda.yml)"
 /usr/sbin/yoda-ruleset-enable
 chown -h irods:irods /etc/irods/* || true
+# An enabled plugin that is not in this image would stop iRODS from starting: say which.
+if ! yoda-admin plugins verify; then
+  log "irods.plugins in yoda.yml enables a plugin this image does not have: build a site image (docs/plugins.md)"
+  exit 1
+fi
 
 install -d -o irods -g irods /var/run/irods /var/lib/irods/log
 chown irods:irods /var/lib/irods && find /var/lib/irods -path /var/lib/irods/Vault -prune -o -exec chown -h irods:irods {} +

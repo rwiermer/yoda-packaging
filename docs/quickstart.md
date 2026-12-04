@@ -365,6 +365,12 @@ Things to know:
 `./yoda down` stops the stack; your data stays in Docker volumes and is there again after the
 next `./yoda up`. `./yoda down -v` removes the volumes too, and with them all data.
 
+## iRODS plugins
+
+`./yoda plugin add audit-amqp`, then `./yoda up`: the provider runs with the iRODS audit plugin and
+a RabbitMQ broker receives its messages. Other plugins, your own packages and the settings:
+[plugins.md](plugins.md).
+
 ## Development mode
 
 To work on the ruleset, the portal or `yoda-admin`, you need `make` (installed above) and, for

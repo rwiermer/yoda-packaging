@@ -1,0 +1,15 @@
+# Yoda's own microservices: installed on every provider (always: true), not configured.
+name: irods-sudo-microservices
+description: "Sudo microservices (Yoda ruleset, group manager)"
+kind: microservice
+version: 1.0.0
+irods_version: 5.0.2
+always: true
+# Release assets of github.com/UtrechtUniversity/irods-sudo-microservices (unsigned; the checksum is verified).
+files:
+  deb:
+    url: https://github.com/UtrechtUniversity/irods-sudo-microservices/releases/download/5.0.2_1.0.0/irods-sudo-microservices-5.0.2-1.0.0-1.deb
+    sha256: 1afd4747a36f3f05f2246a7e4359ae002007da14f82e30fa384c363f2c4577e7
+  rpm:
+    url: https://github.com/UtrechtUniversity/irods-sudo-microservices/releases/download/5.0.2_1.0.0/irods-sudo-microservices-5.0.2_1.0.0-1.rpm
+    sha256: e94c11657608bc1b8a52dac19ac27a1b6de6e90219c28f4303d49f4e955af1e4

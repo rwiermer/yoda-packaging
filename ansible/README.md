@@ -32,6 +32,24 @@ quickstart's `Caddyfile` and Anubis policies are the reference.
 
 Secrets missing from `yoda_secrets` are generated on the host by `yoda-admin secrets init`.
 
+## iRODS plugins
+
+Enable a plugin from the catalog (`yoda-admin plugins list`), such as the audit plugin, in the
+configuration, and the provider role installs it with iRODS:
+
+```yaml
+yoda_config_dropins:
+  50-audit:
+    irods:
+      plugins:
+        audit-amqp:
+          rule_engine:
+            plugin_specific_configuration: {amqp_location: "ANONYMOUS@mq.example.org:5672"}
+```
+
+Details, secrets, plugins of your own and iRODS upgrades: [docs/plugins.md](../docs/plugins.md).
+`yoda_microservices` is deprecated (the catalog has Yoda's microservices).
+
 ## Day to day: drift checks and updates
 
 The playbook is meant to run regularly, not just once. A run on a host that matches the

@@ -1,10 +1,18 @@
 #!/bin/bash
 # Build the yoda-provider, yoda-portal and yoda-davrods images from the noble packages in dist/noble.
-# Usage: build/build-images.sh [registry-prefix]   (e.g. ghcr.io/example/)
+# Usage: build/build-images.sh [--plugins name,...] [registry-prefix]   (e.g. ghcr.io/example/)
+#   --plugins: iRODS plugins from the catalog (plugins/*.yml) in the provider image as well; that
+#   image is then tagged <version>-<plugins> so it is never taken for the release image. To add
+#   plugins to a released image instead, see docs/plugins.md (site image).
 # BUILD_CA_BUNDLE=/path/ca.crt adds an extra CA for downloads during the build only.
 set -euo pipefail
 here="$(cd "$(dirname "$0")/.." && pwd)"
 . "$here/versions.env"
+plugins=
+if [ "${1:-}" = --plugins ]; then plugins="${2:?--plugins needs catalog names, e.g. audit-amqp}"; shift 2; fi
+for p in ${plugins//,/ }; do
+  [ -f "$here/plugins/$p.yml" ] || { echo "no plugin $p in plugins/ (the catalog)"; exit 2; }
+done
 reg="${1:-}"
 tag="${YODA_VERSION}"
 secret=()
@@ -17,11 +25,13 @@ for img in provider portal davrods; do
     portal)   cp "$here"/dist/noble/yoda-portal_*.deb "$here/images/$img/dist/" ;;
     davrods)  cp "$here"/dist/noble/yoda-davrods_*.deb "$here"/dist/noble/davrods-*.deb "$here/images/$img/dist/" ;;
   esac
-  DOCKER_BUILDKIT=1 docker build "${secret[@]}" \
+  t="$tag"; args=()
+  if [ "$img" = provider ] && [ -n "$plugins" ]; then t="$tag-${plugins//,/-}"; args=(--build-arg "IRODS_PLUGINS=${plugins//,/ }"); fi
+  DOCKER_BUILDKIT=1 docker build "${secret[@]}" ${args[@]+"${args[@]}"} \
     --label org.opencontainers.image.version="$tag" \
     --label org.opencontainers.image.revision="$(git -C "$here" rev-parse HEAD 2>/dev/null || echo unknown)" \
     --label org.opencontainers.image.licenses=GPL-3.0-only \
     ${YODA_IMAGE_SOURCE:+--label org.opencontainers.image.source="$YODA_IMAGE_SOURCE"} \
-    -t "${reg}yoda-$img:$tag" "$here/images/$img"
+    -t "${reg}yoda-$img:$t" "$here/images/$img"
 done
-echo "built ${reg}yoda-provider:$tag ${reg}yoda-portal:$tag ${reg}yoda-davrods:$tag"
+echo "built ${reg}yoda-provider:$tag${plugins:+-${plugins//,/-}} ${reg}yoda-portal:$tag ${reg}yoda-davrods:$tag"

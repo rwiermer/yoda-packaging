@@ -8,6 +8,8 @@ files it writes.
 |--------------------|--------------|------------|--------------------------|
 | Any Yoda setting: zone, URLs, features, portal, DavRODS, jobs, `ruleset` keys | `/etc/yoda/yoda.yml` and drop-ins in `/etc/yoda/yoda.d/` | `yoda-admin config render` | `/etc/yoda/generated/` (`rules_uu.cfg`, `core.re`, `flask.cfg`, DavRODS `httpd.conf`, `pam.json`), `/etc/pam.d/irods` |
 | Catalog database connection (host, port, name, user) | `database:` in `yoda.yml` | `yoda-admin config render` (component `irods`) | `plugin_configuration.database` in `/etc/irods/server_config.json` |
+| iRODS plugins: which run, their settings ([plugins.md](plugins.md)) | `irods.plugins` in `yoda.yml` | `yoda-admin config render` (component `irods`); packages: the Ansible provider role, the quickstart site image | `plugin_configuration.rule_engines`, `.authentication`, `.network`, `.resource` and `rule_engine_namespaces` in `/etc/irods/server_config.json` |
+| Which plugins exist and the package versions | the plugin catalog (`plugins/` here, `/usr/share/yoda/admin/plugins`; site entries in `/etc/yoda/plugins`) | the package manager | — |
 | A secret (passwords, keys, client secrets) | `/etc/yoda/secrets/<name>`, set with `yoda-admin secrets set <name>` (value on stdin) | the services read it at start; `rules_uu.cfg` and `server_config.json` get it on render | — |
 | Who may read a secret | nowhere: fixed in `yoda-admin` (`secrets.READERS`) | `yoda-admin secrets init` (packages and Ansible run it) | modes and groups in `/etc/yoda/secrets/` |
 | TLS certificate, key, DH parameters, CA | `/etc/yoda/tls/` | `yoda-admin config render` (component `irods`) | `/etc/irods/tls/` |
@@ -41,8 +43,9 @@ database role and the provider role use the same values as everything else.
 
 ## Set once by iRODS
 
-`setup_irods.py` writes `server_config.json` on the first install. After that, only the catalog
-connection is kept in line with `yoda.yml`. Everything else in that file belongs to iRODS. That
+`setup_irods.py` writes `server_config.json` on the first install. After that, the catalog
+connection and the rule engines and plugin settings ([plugins.md](plugins.md)) are kept in line
+with `yoda.yml`. Everything else in that file belongs to iRODS. That
 includes the zone key, the negotiation key and the rodsadmin password, which are written once
 from their secrets. Rotating those three needs a change inside iRODS that no tool here makes
 yet.

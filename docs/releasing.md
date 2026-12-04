@@ -30,6 +30,8 @@
    `YODA_PKG_RELEASE` in `versions.env` for a packaging-only fix or a rebuild for a CVE).
 2. CI on that pull request builds, signs with a throwaway key, tests the packages on Ubuntu
    24.04 and Rocky 9, builds a repository and installs from it, and runs the quickstart.
+   A new iRODS release (`IRODS_VERSION`) moves the plugin catalog in the same change:
+   `build/plugin-builds.py <version> --pin` ([plugins.md](plugins.md#upgrading-irods)).
 3. Merge, then tag: `git tag v2.1.4-1 && git push origin v2.1.4-1`. The tag must equal
    `v<YODA_VERSION>-<YODA_PKG_RELEASE>`.
 4. The release workflow signs the RPMs, rebuilds the repositories with the new packages (older

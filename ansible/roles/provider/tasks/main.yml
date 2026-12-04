@@ -33,9 +33,25 @@
   register: _secrets_irods
   changed_when: "'changed: none' not in _secrets_irods.stdout"
 
+# The plugin catalog comes with yoda-admin (plugins/ in yoda-packaging): Yoda's own microservices
+# and the plugins irods.plugins in yoda.yml enables, pinned to builds for yoda_irods_version.
+- name: iRODS plugins to install (Yoda's microservices and irods.plugins in yoda.yml)
+  ansible.builtin.command: >-
+    yoda-admin plugins packages --enabled --json --dist {{ _rel if _deb else _el }}
+    --irods-version {{ yoda_irods_version }}
+  check_mode: false
+  changed_when: false
+  register: _plugin_pkgs
+
+- name: Plugin packages as a fact
+  ansible.builtin.set_fact:
+    _plugins: "{{ _plugin_pkgs.stdout | from_json }}"
+
+# One transaction: an iRODS upgrade and the plugin builds for it land together (every plugin
+# package depends on one exact irods-runtime).
 - name: iRODS server, client and plugins (pinned)
   ansible.builtin.package:
-    name: "{{ _pkgs_deb if _deb else _pkgs_rpm }}"
+    name: "{{ (_pkgs_deb if _deb else _pkgs_rpm) + _plugins.repo }}"
     state: present
   vars:
     _v: "{{ yoda_irods_version }}"
@@ -60,7 +76,35 @@
       - postgresql
   notify: restart irods     # a changed yoda_irods_version upgrades the server
 
-- name: Download the Yoda microservices
+- name: Download the plugin packages that are release assets (Yoda's microservices)
+  ansible.builtin.get_url:
+    url: "{{ item.url }}"
+    dest: "/var/cache/{{ item.url | basename }}"
+    checksum: "sha256:{{ item.sha256 }}"
+    mode: "0644"
+  loop: "{{ _plugins.files }}"
+  loop_control: {label: "{{ item.name }}"}
+
+- name: Install them
+  ansible.builtin.apt:
+    deb: "/var/cache/{{ item.url | basename }}"
+  loop: "{{ _plugins.files }}"
+  loop_control: {label: "{{ item.name }}"}
+  when: _deb
+  notify: restart irods
+
+- name: Install them (EL)
+  ansible.builtin.dnf:
+    name: "/var/cache/{{ item.url | basename }}"
+    disable_gpg_check: true      # upstream release assets are unsigned; the checksum is verified above
+    state: present
+  loop: "{{ _plugins.files }}"
+  loop_control: {label: "{{ item.name }}"}
+  when: not _deb
+  notify: restart irods
+
+# Deprecated: yoda_microservices (the catalog has them now). Still installed when set.
+- name: Download the packages in yoda_microservices (deprecated)
   ansible.builtin.get_url:
     url: "{{ item[_kind] }}"
     dest: "/var/cache/{{ item[_kind] | basename }}"
@@ -70,7 +114,7 @@
   loop_control: {label: "{{ item.name }}"}
   vars: {_kind: "{{ 'deb' if _deb else 'rpm' }}"}
 
-- name: Install the Yoda microservices
+- name: Install the packages in yoda_microservices (deprecated)
   ansible.builtin.apt:
     deb: "/var/cache/{{ item.deb | basename }}"
   loop: "{{ yoda_microservices }}"
@@ -78,7 +122,7 @@
   when: _deb
   notify: restart irods
 
-- name: Install the Yoda microservices (EL)
+- name: Install the packages in yoda_microservices (deprecated, EL)
   ansible.builtin.dnf:
     name: "/var/cache/{{ item.rpm | basename }}"
     disable_gpg_check: true      # upstream release assets are unsigned; the checksum is verified above
@@ -87,6 +131,11 @@
   loop_control: {label: "{{ item.name }}"}
   when: not _deb
   notify: restart irods
+
+- name: Every enabled plugin is installed (before iRODS loads its configuration)
+  ansible.builtin.command: yoda-admin plugins verify
+  changed_when: false
+  when: not ansible_check_mode    # a check installs nothing
 
 - name: Is the PostgreSQL ODBC driver registered?
   ansible.builtin.command: odbcinst -q -d -n PostgreSQL

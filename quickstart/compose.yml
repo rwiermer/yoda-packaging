@@ -21,7 +21,8 @@ services:
       retries: 20
 
   provider:
-    image: ${YODA_REGISTRY:-}yoda-provider:${YODA_VERSION:-2.1.4}
+    # YODA_PROVIDER_IMAGE: the site image with iRODS plugins (./yoda plugin add, docs/plugins.md).
+    image: ${YODA_PROVIDER_IMAGE:-${YODA_REGISTRY:-}yoda-provider:${YODA_VERSION:-2.1.4}}
     hostname: provider
     depends_on:
       db: {condition: service_healthy}
@@ -30,6 +31,7 @@ services:
       - ./config/yoda.d:/etc/yoda/yoda.d:ro
       - ./config/secrets:/etc/yoda/secrets:ro
       - ./config/tls:/etc/yoda/tls:ro
+      - ./config/plugins:/etc/yoda/plugins:ro  # the site's plugin catalog entries (docs/plugins.md)
       - vault:/var/lib/irods/Vault
       - ruleset-data:/var/lib/yoda/ruleset     # data access token database, pregenerated data
     # The iRODS rule language needs more than Docker's default 64 MB of shared memory,
@@ -39,7 +41,7 @@ services:
     restart: unless-stopped
 
   jobs:
-    image: ${YODA_REGISTRY:-}yoda-provider:${YODA_VERSION:-2.1.4}
+    image: ${YODA_PROVIDER_IMAGE:-${YODA_REGISTRY:-}yoda-provider:${YODA_VERSION:-2.1.4}}
     depends_on:
       provider: {condition: service_healthy}
     shm_size: 100mb
@@ -50,6 +52,7 @@ services:
       - ./config/yoda.d:/etc/yoda/yoda.d:ro
       - ./config/secrets:/etc/yoda/secrets:ro
       - ./config/tls:/etc/yoda/tls:ro
+      - ./config/plugins:/etc/yoda/plugins:ro
     restart: unless-stopped
 
   portal:

@@ -21,6 +21,13 @@ pass "packages installed with their distro dependencies"
 
 yoda-admin --version | grep -q "release 2" && pass "yoda-admin runs: $(yoda-admin --version)"
 yoda-admin config validate >/dev/null && pass "default /etc/yoda/yoda.yml is valid"
+# The plugin catalog ships with yoda-admin: Yoda's microservices always, the audit plugin on request.
+yoda-admin plugins list | grep -qE '^irods-uu-microservices +always ' && yoda-admin plugins list | grep -qE '^audit-amqp +- ' \
+  || fail "plugin catalog: $(yoda-admin plugins list 2>&1)"
+. /etc/os-release; case "$ID" in ubuntu) d=noble ;; *) d=el9 ;; esac
+yoda-admin plugins packages audit-amqp --dist "$d" | grep -q '^irods-rule-engine-plugin-audit-amqp[-=]5' \
+  || fail "plugin packages: $(yoda-admin plugins packages audit-amqp --dist "$d" 2>&1)"
+pass "plugin catalog installed ($(yoda-admin plugins list | wc -l) entries)"
 for s in flask_secret_key irods_admin_password; do
   [ -f /etc/yoda/secrets/$s ] || fail "secret $s not generated"
 done

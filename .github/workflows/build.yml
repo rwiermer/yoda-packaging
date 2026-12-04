@@ -30,6 +30,7 @@ jobs:
       quickstart: ${{ steps.diff.outputs.quickstart }}
       ansible: ${{ steps.diff.outputs.ansible }}
       packages: ${{ steps.diff.outputs.packages }}
+      pluginbuild: ${{ steps.diff.outputs.pluginbuild }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -40,14 +41,19 @@ jobs:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
           HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
-          core=true quickstart=true ansible=true
+          core=true quickstart=true ansible=true pluginbuild=true
           if [ "$EVENT" = pull_request ] && files="$(git diff --name-only "$BASE...$HEAD")" && [ -n "$files" ]; then
-            core=false quickstart=false ansible=false
+            core=false quickstart=false ansible=false pluginbuild=false
             while IFS= read -r f; do
+              case "$f" in
+                build/build-plugin.sh) pluginbuild=true ;;
+              esac
               case "$f" in
                 *.md|docs/*|LICENSE) ;;
                 quickstart/*|images/*|build/build-images.sh|tests/test-quickstart.sh|tests/*-smoke.py|.trivyignore)
                   quickstart=true ;;
+                # The plugin catalog ships in yoda-admin: everything (packages, quickstart, Ansible).
+                plugins/*) core=true ;;
                 ansible/*|tests/ansible/*|tests/test-ansible.sh)
                   ansible=true ;;
                 *) core=true ;;
@@ -58,7 +64,7 @@ jobs:
           fi
           packages=false
           if [ "$core$quickstart$ansible" != falsefalsefalse ]; then packages=true; fi
-          printf 'core=%s\nquickstart=%s\nansible=%s\npackages=%s\n' "$core" "$quickstart" "$ansible" "$packages" \
+          printf 'core=%s\nquickstart=%s\nansible=%s\npackages=%s\npluginbuild=%s\n' "$core" "$quickstart" "$ansible" "$packages" "$pluginbuild" \
             | tee -a "$GITHUB_OUTPUT"
 
   unit:
@@ -168,6 +174,29 @@ jobs:
           path: ${{ runner.temp }}/repo-next/
           retention-days: 3
 
+  plugin-build:
+    # build/build-plugin.sh, for sites that build their own plugins: the upstream audit plugin
+    # from source against IRODS_VERSION must give the package the catalog installs.
+    needs: changes
+    if: needs.changes.outputs.pluginbuild == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [noble, el9]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the audit plugin from source
+        run: |
+          build/build-plugin.sh --deps irods-externals-qpid-proton0.36.0-3 \
+            https://github.com/irods/irods_rule_engine_plugin_audit_amqp.git 5.0.1 ${{ matrix.target }} "$RUNNER_TEMP/out"
+          ls -l "$RUNNER_TEMP/out"
+          f="$(ls "$RUNNER_TEMP"/out/irods-rule-engine-plugin-audit-amqp* | head -1)"
+          case "$f" in
+            *.deb) dpkg-deb -c "$f" ;;
+            *.rpm) rpm -qlp "$f" ;;
+          esac | grep -q 'rule_engines/libirods_rule_engine_plugin-audit_amqp.so' || { echo "no plugin library in $f"; exit 1; }
+
   repository-tests:
     needs: [changes, repository]
     if: needs.changes.outputs.core == 'true'
@@ -209,7 +238,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        mode: [default, oidc]    # oidc: Keycloak test IdP, PAM in iRODS, data access tokens
+        # oidc: Keycloak test IdP, PAM in iRODS, data access tokens. plugins: ./yoda plugin add
+        # audit-amqp (site image, RabbitMQ, audit messages, restart, removal).
+        mode: [default, oidc, plugins]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -228,4 +259,6 @@ jobs:
       - name: Install test client deps
         run: sudo apt-get install -y -qq python3-requests
       - name: Quickstart end-to-end test
-        run: sudo env PATH="$PATH" tests/test-quickstart.sh ${{ matrix.mode == 'oidc' && '--oidc' || '' }}
+        env:
+          MODE_ARGS: ${{ matrix.mode == 'oidc' && '--oidc' || (matrix.mode == 'plugins' && '--plugin audit-amqp' || '') }}
+        run: sudo env PATH="$PATH" tests/test-quickstart.sh $MODE_ARGS

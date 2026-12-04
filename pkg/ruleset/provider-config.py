@@ -114,6 +114,9 @@ def main():
             "database": db,
             "network": {},
             "resource": {},
+            # Only what setup_irods.py needs. yoda-ruleset-enable, which runs after this file is
+            # used, links the ruleset and sets the rule engines Yoda and irods.plugins want
+            # (plugins.server_parts, the same as `yoda-admin config render --component irods`).
             "rule_engines": [
                 {"instance_name": "irods_rule_engine_plugin-irods_rule_language-instance",
                  "plugin_name": "irods_rule_engine_plugin-irods_rule_language",

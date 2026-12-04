@@ -117,6 +117,11 @@ SCHEMA: Dict[str, Dict[str, tuple]] = {
         # anonymous account in only from these and 127.0.0.1 (rules_uu.cfg remote_anonymous_access).
         "anonymous_client_addresses": (list, []),
     },
+    # iRODS plugins beyond Yoda's own: name -> settings (catalog: `yoda-admin plugins list`).
+    # yoda-admin writes their part of server_config.json (docs/plugins.md).
+    "irods": {
+        "plugins": (dict, {}),
+    },
     # Escape hatch: any rules_uu.cfg key, validated against the installed ruleset.
     "ruleset": {},
 }
@@ -277,6 +282,9 @@ def validate(cfg: Dict[str, Any], ruleset_root: Optional[str] = None) -> List[st
     oidc = full["portal"].get("oidc") or {}
     if any(k in SECRET_KEYS for k in oidc):
         errors.append("portal.oidc: put the client secret in the secrets directory, not in yoda.yml")
+
+    from . import plugins
+    errors += plugins.validate(cfg.get("irods"))
 
     rs = cfg.get("ruleset") or {}
     for k in rs:
