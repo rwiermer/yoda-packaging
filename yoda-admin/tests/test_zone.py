@@ -15,6 +15,9 @@ def irods(root, monkeypatch):
     monkeypatch.setattr(zone.subprocess, "run", fake)
     for s in ("default-3", "core-2"):
         os.makedirs(os.path.join(paths.RULESET_ROOT, "schemas", s))
+        for f in ("metadata.json", "uischema.json"):
+            with open(os.path.join(paths.RULESET_ROOT, "schemas", s, f), "w") as fh:
+                fh.write(f'{{"schema": "{s}", "file": "{f}"}}')
     for d in ("terms", "templates", "licenses", "file_formats"):
         os.makedirs(os.path.join(paths.RULESET_ROOT, d))
     return fake
@@ -148,3 +151,70 @@ def test_token_database_created_once(irods, monkeypatch):
 def test_token_database_needs_secret(irods):
     with pytest.raises(zone.ZoneError, match="token_database_password"):
         zone.upgrade(cfgmod.with_defaults({"features": {"tokens": True}}))
+
+
+def _schema_tool_calls(irods):
+    return [a for a in irods.log if a[0] == "python3" and a[1].endswith("update-schema.py")]
+
+
+def test_converged_schemas_are_checked_with_three_queries(irods):
+    full = cfgmod.with_defaults({})
+    zone.upgrade(full)
+    assert len(_schema_tool_calls(irods)) == 3          # core-2, default-3 and default
+    irods.log.clear()
+    irods.queries = 0
+    again = zone.upgrade(full)
+    assert again.changed == []
+    assert _schema_tool_calls(irods) == []
+    assert irods.queries == 3
+
+
+def test_changed_schema_file_is_synced_again(irods):
+    full = cfgmod.with_defaults({})
+    zone.upgrade(full)
+    with open(os.path.join(paths.RULESET_ROOT, "schemas", "core-2", "uischema.json"), "a") as fh:
+        fh.write(" ")
+    irods.log.clear()
+    c = zone.upgrade(full)
+    assert [a[-1] for a in _schema_tool_calls(irods)] == ["/tempZone/yoda/schemas/core-2"]
+    assert c.changed == ["schema core-2"]
+
+
+def test_schema_replica_out_of_date_or_missing_is_synced(irods):
+    full = cfgmod.with_defaults({})
+    zone.upgrade(full)
+    irods.objs["/tempZone/yoda/schemas/core-2/metadata.json"].append("sha2:stale")
+    del irods.objs["/tempZone/yoda/schemas/default/uischema.json"]
+    irods.log.clear()
+    zone.upgrade(full)
+    assert sorted(a[-1] for a in _schema_tool_calls(irods)) == ["/tempZone/yoda/schemas/core-2",
+                                                               "/tempZone/yoda/schemas/default"]
+
+
+def test_schema_selectable_avu_follows_config_without_a_sync(irods):
+    zone.upgrade(cfgmod.with_defaults({}))
+    irods.log.clear()
+    zone.upgrade(cfgmod.with_defaults({"content": {"schemas": {"core-2": {"active": False},
+                                                                "default-3": {}}}}))
+    assert _schema_tool_calls(irods) == []
+    assert irods.avus[("/tempZone/yoda/schemas/core-2", "org_schema_user_selectable")] == "False"
+
+
+def test_failed_query_falls_back_to_the_tool_per_schema(irods):
+    full = cfgmod.with_defaults({})
+    zone.upgrade(full)
+    irods.iquest_fails = True
+    irods.log.clear()
+    assert zone.upgrade(full).changed == []
+    assert len(_schema_tool_calls(irods)) == 3
+
+
+def test_dry_run_reports_a_schema_out_of_sync(irods):
+    full = cfgmod.with_defaults({})
+    zone.upgrade(full)
+    with open(os.path.join(paths.RULESET_ROOT, "schemas", "default-3", "metadata.json"), "a") as fh:
+        fh.write(" ")
+    irods.log.clear()
+    c = zone.upgrade(full, dry_run=True)
+    assert irods.log == []
+    assert sorted(c.changed) == ["default schema", "schema default-3"]
