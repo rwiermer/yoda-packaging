@@ -277,8 +277,7 @@ entry = json.loads(subprocess.run(["yoda-admin", "plugins", "show", name], check
 conf = (entry.get("quickstart") or {}).get("config") or {}
 path = f"/etc/yoda/yoda.d/40-plugin-{name}.yml"
 with open(path, "w") as fh:
-    fh.write(f"# Written by ./yoda plugin add {name}. Settings: docs/plugins.md; defaults: yoda-admin plugins show {name}
-")
+    fh.write(f"# Written by ./yoda plugin add {name}. Settings: docs/plugins.md; defaults: yoda-admin plugins show {name}\n")
     yaml.safe_dump({"irods": {"plugins": {name: conf}}}, fh, sort_keys=False)
 # Secrets the plugin generates itself (others: yoda-admin secrets set, or a file in config/secrets).
 import os, secrets as rnd, string
