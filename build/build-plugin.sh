@@ -61,5 +61,6 @@ $DOCKER run --rm -e TARGET="$TARGET" -e IRODS_VERSION="$IRODS_VERSION" -e DEPS="
   ninja package >/tmp/ninja.log || { tail -60 /tmp/ninja.log; exit 1; }
   cp -v ./*.deb ./*.rpm /build/out/ 2>/dev/null || true
   chown "$HOST_UID" /build/out/* || true
-  ls ./*.deb ./*.rpm >/dev/null 2>&1 || { echo "the build made no package (does the plugin use the iRODS CPack packaging?)"; exit 1; }'
+  compgen -G "./*.deb" >/dev/null || compgen -G "./*.rpm" >/dev/null \
+    || { echo "the build made no package (does the plugin use the iRODS CPack packaging?)"; exit 1; }'
 echo "built into $OUT (iRODS $IRODS_VERSION)"
