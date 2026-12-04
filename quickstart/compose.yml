@@ -63,6 +63,7 @@ services:
       - ./config/yoda.yml:/etc/yoda/yoda.yml:ro
       - ./config/yoda.d:/etc/yoda/yoda.d:ro
       - ./config/tls/ca.crt:/etc/yoda/tls/ca.crt:ro
+      - ./config/themes:/etc/yoda/themes:ro   # portal themes of this site (docs/portal-themes.md)
       - portal:/var/lib/yoda/portal
       - portal-generated:/etc/yoda/generated/portal
     secrets: [flask_secret_key, oidc_client_secret]   # the latter is empty without OIDC

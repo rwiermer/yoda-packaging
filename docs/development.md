@@ -66,6 +66,9 @@ packaged code, run `./yoda dev off`.
 | `config/yoda.yml` | `./yoda compose restart provider jobs portal davrods` | the restart (each container renders its config at start) |
 | Ruleset `requirements.txt`, portal `requirements.txt`, iRODS version | rebuild the packages and images (see below) | the new images |
 
+A portal theme (logo, colours, home page text, template overrides) needs none of this: see
+[portal-themes.md](portal-themes.md) for `./yoda theme`, which also tests a theme on every page.
+
 Two settings make the portal reload. Both are on only when `environment: development`, which the
 quickstart's `yoda.yml` already sets. They are the mod_wsgi `--reload-on-changes` flag and
 `TEMPLATES_AUTO_RELOAD` in `flask.cfg`. With any other environment, the portal runs exactly as in
