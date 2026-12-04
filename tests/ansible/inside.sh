@@ -4,6 +4,8 @@ umask 022     # docker exec may hand over 0000; a world-writable /etc/yoda would
 pass() { echo "PASS $*"; }
 fail() { echo "FAIL $*"; exit 1; }
 for i in $(seq 1 30); do systemctl is-system-running 2>/dev/null | grep -qE 'running|degraded' && break; sleep 1; done
+# Non-root logins (the inbox over SSH) wait for /run/nologin to go, as on a booted host.
+systemctl start systemd-user-sessions.service 2>/dev/null || true
 # Behind a TLS-intercepting proxy (local runs only), trust its CA for downloads.
 if [ -f /build/ca.crt ]; then
   if [ -d /etc/pki/ca-trust/source/anchors ]; then cp /build/ca.crt /etc/pki/ca-trust/source/anchors/ && update-ca-trust
@@ -75,7 +77,10 @@ printf '<html><body>10.0000/VM-TEST-1</body></html>\n' > /tmp/VM-TEST-1.html
 cp /test/fixtures/publication.json /tmp/VM-TEST-1.json; chmod 644 /tmp/VM-TEST-1.*
 ( cd / && runuser -u irods -- "$SC" /tmp/VM-TEST-1.html public.yoda.test inbox /var/www/landingpages/vm-test/VM/TEST-1.html \
   && runuser -u irods -- "$SC" /tmp/VM-TEST-1.json public.yoda.test inbox /var/www/moai/metadata/vm-test/VM/TEST-1.json ) \
-  > /tmp/securecopy.log 2>&1 || { cat /tmp/securecopy.log; journalctl -u ssh -u sshd -n 20 --no-pager; fail "securecopy.sh as irods"; }
+  > /tmp/securecopy.log 2>&1 || { cat /tmp/securecopy.log; journalctl -u ssh -u sshd -n 20 --no-pager
+  echo "-- PAM account state"; ls -l /run/nologin /etc/nologin 2>&1; systemctl is-system-running; systemctl list-jobs --no-pager | head
+  getent passwd inbox; grep '^inbox:' /etc/shadow; chage -l inbox; grep -v '^#' /etc/pam.d/sshd | grep account
+  journalctl -n 60 --no-pager | grep -iE 'pam|sshd|nologin' | tail -15; fail "securecopy.sh as irods"; }
 pass "securecopy.sh as irods: landing page and metadata copied to inbox@public.yoda.test (host key pinned)"
 ! (cd / && runuser -u irods -- ssh inbox@public.yoda.test rm -rf /var/www/landingpages) 2>/dev/null \
   && [ -d /var/www/landingpages/vm-test ] || fail "the inbox ran a command outside its shell"

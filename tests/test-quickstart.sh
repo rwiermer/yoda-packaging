@@ -100,11 +100,19 @@ python3 "$here/tests/demo-smoke.py" "https://localhost:$port" config/demo_user_p
 grep -q "published: DOI $prefix/" /tmp/demo.txt || fail "./yoda demo did not publish experiment-01: $(cat /tmp/demo.txt)"
 doi="$(sed -n 's/.*published: DOI //p' /tmp/demo.txt | head -1)"
 landing="$(sed -n 's/.*landing page: //p' /tmp/demo.txt | head -1)"
-pubc=(curl -sk --noproxy '*' --resolve "public.localhost:$pport:127.0.0.1")
+pubc=(curl -sk --compressed --noproxy '*' --resolve "public.localhost:$pport:127.0.0.1")
 [[ "$landing" == "https://public.localhost:$pport/"* ]] || fail "landing page URL $landing is not on urls.public"
 # The page is copied while the package turns PUBLISHED: give it a moment.
 for i in $(seq 1 15); do "${pubc[@]}" "$landing" | grep -qF "$doi" && break; sleep 2; done
-"${pubc[@]}" "$landing" | grep -qF "$doi" || fail "landing page $landing does not show $doi"
+if ! "${pubc[@]}" "$landing" | grep -qF "$doi"; then
+  path="${landing#https://public.localhost:$pport}"
+  echo "-- through the edge: $("${pubc[@]}" -o /tmp/landing.html -w 'HTTP %{http_code}, %{size_download} bytes' "$landing")"; head -c 400 /tmp/landing.html; echo
+  echo "-- in the inbox:"; docker compose exec -T public-inbox ls -la "/var/www/landingpages${path%/*}" || true
+  echo "-- from the web server: $(docker compose exec -T public python3 -c 'import sys, urllib.request as u
+try: print("HTTP", u.urlopen("http://127.0.0.1:8080" + sys.argv[1]).status)
+except Exception as e: print(e)' "$path" 2>&1)"
+  fail "landing page $landing does not show $doi"
+fi
 echo "PASS published $doi; landing page $landing"
 getrec() { "${pubc[@]}" "https://public.localhost:$pport/oai/oai?verb=GetRecord&metadataPrefix=oai_datacite&identifier=oai:$doi" \
   | grep -q "identifierType=\"DOI\">$doi<"; }
