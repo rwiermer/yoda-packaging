@@ -12,7 +12,8 @@ portal virtualenv, the TLS edge and the configuration that `yoda-admin` renders 
 
 ## What you need
 
-- Docker with Compose v2, `git` and `make`.
+- Docker with Compose v2 and Buildx, `git` and `make`. How to install them on Ubuntu, Rocky/RHEL 9
+  and macOS: [quickstart.md](quickstart.md#install-the-prerequisites).
 - To build packages and images: `nfpm`
   (`build/install-nfpm.sh` installs the release pinned in `versions.env` into `~/.local/bin`).
 - `python3` with `pytest` and `pyyaml` for the `yoda-admin` unit tests.
