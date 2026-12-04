@@ -55,6 +55,7 @@ def ruleset_values(full: Dict[str, Any]) -> Dict[str, Any]:
         "yoda_portal_fqdn": u["portal"],
         "text_file_extensions": full["text_file_extensions"],
         "pregenerated_data_dir": os.path.join(paths.RULESET_VAR, "pregenerated"),
+        "remote_anonymous_access": full["davrods"]["anonymous_client_addresses"],
     }
     if u.get("eus"):
         v["eus_api_fqdn"] = u["eus"]

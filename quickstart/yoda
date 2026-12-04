@@ -33,7 +33,10 @@ init)
   echo "config/ created for $DOMAIN. Review config/yoda.yml, then: ./yoda up"
   echo "Admin password (iRODS user rods): config/secrets/irods_admin_password"
   ;;
-up)    YODA_PORTAL_FQDN="$(awk '/portal:/{print $2; exit}' config/yoda.yml)" docker compose up -d "$@" ;;
+up)
+  url() { awk -v k="$1:" '/^urls:/{u=1; next} /^[^ #]/{u=0} u && $1==k {print $2; exit}' config/yoda.yml; }
+  YODA_PORTAL_FQDN="$(url portal)" YODA_DAVRODS_FQDN="$(url davrods)" \
+  YODA_DAVRODS_ANONYMOUS_FQDN="$(url davrods_anonymous)" docker compose up -d "$@" ;;
 down)  docker compose down "$@" ;;
 logs)  docker compose logs -f "$@" ;;
 admin) docker compose exec -u irods provider yoda-admin "$@" ;;

@@ -1,5 +1,5 @@
 # Yoda quickstart: one host, sensible defaults. Run ./yoda init first.
-# Core images: yoda-provider, yoda-portal (built from the deb packages).
+# Core images: yoda-provider, yoda-portal, yoda-davrods (built from the deb packages).
 # Reference components: PostgreSQL, Caddy (TLS edge). Swap any of them for your own;
 # the contract each must meet is in the design doc, section 8.
 name: yoda
@@ -70,19 +70,46 @@ services:
     secrets: [flask_secret_key]
     restart: unless-stopped
 
+  davrods:
+    image: ${YODA_REGISTRY:-}yoda-davrods:${YODA_VERSION:-2.1.4}
+    depends_on:
+      provider: {condition: service_healthy}
+    read_only: true
+    tmpfs: ["/tmp"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    volumes:
+      - ./config/yoda.yml:/etc/yoda/yoda.yml:ro
+      - ./config/yoda.d:/etc/yoda/yoda.d:ro
+      - ./config/tls/ca.crt:/etc/yoda/tls/ca.crt:ro
+      - davrods:/var/lib/yoda/davrods
+      - davrods-generated:/etc/yoda/generated/davrods
+    # A fixed address: the ruleset lets the anonymous iRODS account in only from addresses
+    # listed in davrods.anonymous_client_addresses (config/yoda.yml).
+    networks:
+      default: {ipv4_address: 172.31.250.10}
+    restart: unless-stopped
+
   edge:
     image: caddy:2
-    depends_on: [portal]
+    depends_on: [portal, davrods]
     ports: ["${YODA_HTTPS_PORT:-443}:443"]
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy:/data
     environment:
       YODA_PORTAL_FQDN: ${YODA_PORTAL_FQDN:-localhost}
+      YODA_DAVRODS_FQDN: ${YODA_DAVRODS_FQDN:-data.localhost}
+      YODA_DAVRODS_ANONYMOUS_FQDN: ${YODA_DAVRODS_ANONYMOUS_FQDN:-public.data.localhost}
     restart: unless-stopped
+
+networks:
+  default:
+    ipam:
+      config: [{subnet: 172.31.250.0/24}]
 
 secrets:
   icat_db_password: {file: ./config/secrets/icat_db_password}
   flask_secret_key: {file: ./config/secrets/flask_secret_key}
 
-volumes: {db: {}, vault: {}, portal: {}, portal-generated: {}, caddy: {}}
+volumes: {db: {}, vault: {}, portal: {}, portal-generated: {}, davrods: {}, davrods-generated: {}, caddy: {}}

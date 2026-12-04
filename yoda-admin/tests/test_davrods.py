@@ -72,3 +72,9 @@ def test_lock_db_copied_once(root):
 def test_command_uses_generated_config(root):
     cmd = davrods.command()
     assert cmd[-3:] == ["-f", os.path.join(paths.GENERATED, "davrods", "httpd.conf"), "-DFOREGROUND"]
+
+
+def test_anonymous_client_addresses_reach_the_ruleset():
+    full = cfgmod.with_defaults({"davrods": {"anonymous_client_addresses": ["10.0.0.5", "10.0.0.6"]}})
+    assert "remote_anonymous_access        = '10.0.0.5 10.0.0.6'" in render.rules_uu_cfg(full)
+    assert "remote_anonymous_access        = ''" in render.rules_uu_cfg(cfgmod.with_defaults({}))

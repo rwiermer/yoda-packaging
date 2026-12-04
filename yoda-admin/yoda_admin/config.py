@@ -103,6 +103,9 @@ SCHEMA: Dict[str, Dict[str, tuple]] = {
         "logo_link": (str, "https://www.uu.nl"),
         "trusted_proxies": (list, ["127.0.0.1"]),
         "threads": (int, 25),
+        # Addresses the anonymous DavRODS connects to iRODS from. The ruleset lets the
+        # anonymous account in only from these and 127.0.0.1 (rules_uu.cfg remote_anonymous_access).
+        "anonymous_client_addresses": (list, []),
     },
     # Escape hatch: any rules_uu.cfg key, validated against the installed ruleset.
     "ruleset": {},

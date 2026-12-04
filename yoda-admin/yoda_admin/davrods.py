@@ -128,14 +128,17 @@ def httpd_conf(full: Dict[str, Any]) -> str:
     out += [
         "<IfModule mpm_event_module>",
         "    StartServers 1", "    ServerLimit 1", f"    ThreadsPerChild {d['threads']}",
-        f"    MaxRequestWorkers {d['threads']}", "</IfModule>",
+        f"    MaxRequestWorkers {d['threads']}", "    MinSpareThreads 1",
+        f"    MaxSpareThreads {d['threads']}", "</IfModule>",
         "TypesConfig /etc/mime.types" if os.path.exists("/etc/mime.types") else "",
-        "ErrorLog /dev/stderr",
+        # Piped to cat: the service user cannot reopen /dev/stderr when it is a pipe owned by
+        # the container runtime or another user; a child process inherits stdout instead.
+        'ErrorLog "|/bin/cat"',
         "LogLevel warn",
         'LogFormat "%a %l %u %t \\"%r\\" %>s %b" common',
         "SetEnvIf Request_Method \"^OPTIONS$\" dontlog",
         "SetEnvIf Request_URI \"^/favicon\\.ico$\" dontlog",
-        "CustomLog /dev/stdout common env=!dontlog",
+        'CustomLog "|/bin/cat" common env=!dontlog',
         # Large uploads: a day, as the Ansible vhost.
         "Timeout 86400",
         "LimitRequestBody 0",

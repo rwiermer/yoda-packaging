@@ -8,7 +8,7 @@ qs="$here/quickstart"
 port="${YODA_HTTPS_PORT:-8443}"
 export YODA_HTTPS_PORT="$port"
 cd "$qs"
-fail() { echo "FAIL: $*"; docker compose logs --tail 40 provider portal || true; exit 1; }
+fail() { echo "FAIL: $*"; docker compose logs --tail 40 provider portal davrods edge || true; exit 1; }
 docker compose down -v >/dev/null 2>&1 || true
 rm -rf config
 ./yoda init >/dev/null
@@ -17,7 +17,7 @@ rm -rf config
 echo "waiting for services to become healthy"
 for i in $(seq 1 90); do
   st="$(docker compose ps --format '{{.Service}} {{.Health}}')"
-  if ! grep -qv ' healthy$' <<<"$(grep -E '^(provider|jobs|portal|db) ' <<<"$st")"; then break; fi
+  if ! grep -qv ' healthy$' <<<"$(grep -E '^(provider|jobs|portal|davrods|db) ' <<<"$st")"; then break; fi
   sleep 5
   [ "$i" = 90 ] && fail "not healthy: $st"
 done
@@ -27,5 +27,21 @@ done
 docker compose logs jobs | grep -q "jobs enabled" || fail "job scheduler did not start"
 python3 "$here/tests/portal-smoke.py" "https://localhost:$port" config/secrets/irods_admin_password | tee /tmp/smoke.txt
 grep -q '^api 200 {"status":"ok"' /tmp/smoke.txt || fail "portal API call"
+# WebDAV through the edge: upload and download as rods, then anonymous read-only access.
+pw="$(cat config/secrets/irods_admin_password)"
+dav=(curl -sk --noproxy '*' --resolve "data.localhost:$port:127.0.0.1" --resolve "public.data.localhost:$port:127.0.0.1")
+head -c 3000000 /dev/urandom > /tmp/dav-up.bin
+code="$("${dav[@]}" -u "rods:$pw" -T /tmp/dav-up.bin -o /dev/null -w '%{http_code}' "https://data.localhost:$port/rods/dav-test.bin")"
+[ "$code" = 201 ] || [ "$code" = 204 ] || fail "WebDAV upload (HTTP $code)"
+"${dav[@]}" -u "rods:$pw" -o /tmp/dav-down.bin "https://data.localhost:$port/rods/dav-test.bin"
+cmp -s /tmp/dav-up.bin /tmp/dav-down.bin || fail "WebDAV download differs from upload"
+echo "PASS WebDAV upload and download (3 MB) as rods"
+code="$("${dav[@]}" -o /dev/null -w '%{http_code}' "https://data.localhost:$port/rods/")"
+[ "$code" = 401 ] || fail "WebDAV without credentials should be 401 (HTTP $code)"
+code="$("${dav[@]}" -X PROPFIND -H 'Depth: 1' -o /tmp/dav-anon.xml -w '%{http_code}' "https://public.data.localhost:$port/")"
+[ "$code" = 207 ] || fail "anonymous WebDAV listing (HTTP $code)"
+code="$("${dav[@]}" -T /tmp/dav-up.bin -o /dev/null -w '%{http_code}' "https://public.data.localhost:$port/x.bin")"
+[ "$code" = 403 ] || fail "anonymous WebDAV upload not refused (HTTP $code)"
+echo "PASS anonymous WebDAV lists published data and refuses uploads (HTTP $code)"
 echo "QUICKSTART PASSED"
 [ "${1:-}" = "--keep" ] || docker compose down -v >/dev/null

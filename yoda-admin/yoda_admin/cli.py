@@ -41,6 +41,7 @@ def _load(args) -> Dict[str, Any]:
 ANSIBLE_MAP = {
     "yoda_environment": (None, "environment"),
     "irods_zone": ("zone", "name"),
+    "irods_anonymous_account_permit_addresses": ("davrods", "anonymous_client_addresses"),
     "irods_icat_fqdn": ("zone", "host"),
     "irods_icat_port": ("zone", "port"),
     "irods_default_resc": ("zone", "default_resource"),
