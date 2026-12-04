@@ -12,3 +12,4 @@ def test_production_does_not_reload(root):
     cmd = portal.command(cfgmod.with_defaults({}))
     assert "--reload-on-changes" not in cmd
     assert cmd[2].endswith("/yoda.wsgi")
+    assert cmd[cmd.index("--host") + 1] == "127.0.0.1"

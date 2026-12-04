@@ -75,7 +75,7 @@ SCHEMA: Dict[str, Dict[str, tuple]] = {
         "title": (str, "Yoda Portal"),
         "theme": (str, "uu"),
         "theme_mapping": (dict, {"uu": "Utrecht University - default"}),
-        "listen": (str, "0.0.0.0:8080"),
+        "listen": (str, "127.0.0.1:8080"),
         "trusted_proxies": (list, ["127.0.0.1"]),
         "threads": (int, 15),
         "session_lifetime": (int, 1800),
