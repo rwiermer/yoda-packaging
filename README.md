@@ -52,3 +52,7 @@ build/update-upstream.sh v2.1.5    # pin a new release, then build and run the t
 Set `YODA_UPSTREAM` in `versions.env` to build from a fork. CI (`.github/workflows/build.yml`)
 builds and tests the packages for Ubuntu 24.04 and Rocky 9, builds the images and runs the
 quickstart end-to-end test on every push and pull request.
+
+## License
+
+GPL-3.0, the same as Yoda. See [LICENSE](LICENSE).

@@ -7,7 +7,7 @@ maintainer: yoda-packaging project
 description: |
   Yoda portal (UtrechtUniversity/yoda-portal ${YODA_PORTAL_REF}) with a prebuilt virtualenv.
   Runs as yoda-portal.service on port 8080 behind a TLS reverse proxy.
-license: GPL-3.0-or-later
+license: GPL-3.0-only
 homepage: https://github.com/UtrechtUniversity/yoda-portal
 overrides:
   deb:

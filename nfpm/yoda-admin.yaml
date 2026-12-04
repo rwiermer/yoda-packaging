@@ -8,7 +8,7 @@ description: |
   Yoda administration tool: renders the configuration of all Yoda core components from
   /etc/yoda/yoda.yml, bootstraps and migrates the iRODS zone, runs the scheduled jobs
   and checks an installation against the supported configurations.
-license: GPL-3.0-or-later
+license: GPL-3.0-only
 homepage: https://github.com/UtrechtUniversity/yoda
 overrides:
   deb:

@@ -8,7 +8,7 @@ description: |
   Yoda iRODS ruleset (UtrechtUniversity/yoda-ruleset ${YODA_RULESET_REF}) with its Python
   dependencies vendored, the compiled iRODS rule language rule base and the Yoda core.re.
   Install on every iRODS provider and resource server of a Yoda zone.
-license: GPL-3.0-or-later
+license: GPL-3.0-only
 homepage: https://github.com/UtrechtUniversity/yoda-ruleset
 overrides:
   deb:
