@@ -1,0 +1,184 @@
+- name: Package names for this distribution
+  ansible.builtin.set_fact:
+    _deb: "{{ ansible_facts['os_family'] == 'Debian' }}"
+    _rel: "{{ ansible_facts['distribution_release'] }}"
+    _el: "el{{ ansible_facts['distribution_major_version'] }}"
+
+- name: zone.host names this host (iRODS places the default resource on it)
+  ansible.builtin.assert:
+    that: _host in [ansible_facts['fqdn'], ansible_facts['hostname'], ansible_facts['nodename']]
+    fail_msg: >-
+      zone.host is {{ _host }}, but this host is {{ ansible_facts['fqdn'] }}. Set zone.host to the
+      provider's own name (or yoda_provider_check_host: false if a DNS alias is intended).
+  vars: {_host: "{{ (yoda_config.zone | default({})).host | default('localhost') }}"}
+  when: yoda_provider_check_host | default(true)
+
+- name: iRODS service group
+  ansible.builtin.group: {name: irods, system: true}
+
+- name: iRODS service account (the iRODS 5 packages leave this to the installer)
+  ansible.builtin.user:
+    name: irods
+    group: irods
+    system: true
+    home: /var/lib/irods
+    create_home: false
+    shell: /bin/bash
+
+- name: Secrets the iRODS service account reads
+  ansible.builtin.file:
+    path: "/etc/yoda/secrets/{{ item }}"
+    group: irods
+    mode: "0640"
+  loop: "{{ yoda_service_secrets | default(['token_database_password']) }}"
+
+- name: iRODS server, client and plugins (pinned)
+  ansible.builtin.package:
+    name: "{{ _pkgs_deb if _deb else _pkgs_rpm }}"
+    state: present
+  vars:
+    _v: "{{ yoda_irods_version }}"
+    _pv: "{{ yoda_irods_plugin_version }}"
+    _pkgs_deb:
+      - "irods-runtime={{ _v }}-0~{{ _rel }}"
+      - "irods-icommands={{ _v }}-0~{{ _rel }}"
+      - "irods-server={{ _v }}-0~{{ _rel }}"
+      - "irods-database-plugin-postgres={{ _v }}-0~{{ _rel }}"
+      - "irods-rule-engine-plugin-python={{ _pv }}-0+{{ _v }}~{{ _rel }}"
+      - unixodbc
+      - odbc-postgresql
+      - postgresql-client
+    _pkgs_rpm:
+      - "irods-runtime-{{ _v }}-0.{{ _el }}"
+      - "irods-icommands-{{ _v }}-0.{{ _el }}"
+      - "irods-server-{{ _v }}-0.{{ _el }}"
+      - "irods-database-plugin-postgres-{{ _v }}-0.{{ _el }}"
+      - "irods-rule-engine-plugin-python-{{ _pv }}-0.{{ _el }}+{{ _v }}"
+      - unixODBC
+      - postgresql-odbc
+      - postgresql
+
+- name: Download the Yoda microservices
+  ansible.builtin.get_url:
+    url: "{{ item[_kind] }}"
+    dest: "/var/cache/{{ item[_kind] | basename }}"
+    checksum: "sha256:{{ item[_kind + '_sha256'] }}"
+    mode: "0644"
+  loop: "{{ yoda_microservices }}"
+  loop_control: {label: "{{ item.name }}"}
+  vars: {_kind: "{{ 'deb' if _deb else 'rpm' }}"}
+
+- name: Install the Yoda microservices
+  ansible.builtin.apt:
+    deb: "/var/cache/{{ item.deb | basename }}"
+  loop: "{{ yoda_microservices }}"
+  loop_control: {label: "{{ item.name }}"}
+  when: _deb
+
+- name: Install the Yoda microservices (EL)
+  ansible.builtin.dnf:
+    name: "/var/cache/{{ item.rpm | basename }}"
+    disable_gpg_check: true      # upstream release assets are unsigned; the checksum is verified above
+    state: present
+  loop: "{{ yoda_microservices }}"
+  loop_control: {label: "{{ item.name }}"}
+  when: not _deb
+
+- name: PostgreSQL ODBC driver registered for iRODS
+  ansible.builtin.shell: |
+    odbcinst -q -d -n PostgreSQL >/dev/null 2>&1 && exit 0
+    for d in /usr/lib/x86_64-linux-gnu/odbc/psqlodbcw.so /usr/lib64/psqlodbcw.so; do [ -f "$d" ] && break; done
+    printf '[PostgreSQL]\nDescription=PostgreSQL\nDriver=%s\n' "$d" | odbcinst -i -d -r >/dev/null
+    echo changed
+  args: {executable: /bin/bash}
+  register: _odbc
+  changed_when: "'changed' in _odbc.stdout"
+
+- name: Yoda ruleset and PAM stack
+  ansible.builtin.package:
+    name: [yoda-ruleset, yoda-pam]
+    state: latest      # within the configured channel: patch releases only
+  register: _ruleset_pkg
+  notify: [restart irods, restart yoda-jobs]
+
+- name: TLS directory of the server
+  ansible.builtin.file: {path: /etc/irods/tls, state: directory, owner: irods, group: irods, mode: "0700"}
+
+- name: TLS certificate, key and DH parameters for the server
+  ansible.builtin.copy:
+    src: "/etc/yoda/tls/{{ item }}"
+    dest: "/etc/irods/tls/{{ item }}"
+    remote_src: true
+    owner: irods
+    group: irods
+    mode: "0600"
+  loop: [provider.crt, provider.key, dhparams.pem]
+  notify: restart irods
+
+- name: Is iRODS set up?
+  ansible.builtin.stat: {path: /etc/irods/server_config.json}
+  register: _server_config
+
+- name: First-time iRODS setup from yoda.yml and the secrets
+  when: not _server_config.stat.exists
+  block:
+    - name: setup_irods.py input
+      ansible.builtin.command: /usr/lib/yoda/provider/provider-config.py /etc/irods/setup_provider.json
+      environment:
+        YODA_DB_HOST: "{{ yoda_db_host }}"
+        YODA_DB_PORT: "{{ yoda_db_port }}"
+        YODA_DB_NAME: "{{ yoda_db_name }}"
+        YODA_DB_USER: "{{ yoda_db_user }}"
+
+    # Its last step, a put/get test right after a server restart, can race the restart; the
+    # setup is complete by then, and the zone is checked below once systemd runs the server.
+    - name: setup_irods.py
+      ansible.builtin.command: python3 /var/lib/irods/scripts/setup_irods.py --json_configuration_file=/etc/irods/setup_provider.json
+      register: _setup
+      failed_when: _setup.rc != 0 and 'Post-install test failed' not in _setup.stderr
+
+    - name: Stop the server setup_irods.py started (systemd runs it from now on)
+      ansible.builtin.shell: pkill -u irods irodsServer || true; sleep 3
+      changed_when: false
+  always:
+    - name: Remove the setup input (holds secrets)
+      ansible.builtin.file: {path: /etc/irods/setup_provider.json, state: absent}
+
+- name: Hook the ruleset into iRODS
+  ansible.builtin.command: /usr/sbin/yoda-ruleset-enable
+  register: _enable
+  changed_when: "'moved' in _enable.stdout or 'registered' in _enable.stdout"
+  notify: restart irods
+
+- name: iRODS service unit
+  ansible.builtin.template: {src: irods.service.j2, dest: /etc/systemd/system/irods.service, mode: "0644"}
+  notify: restart irods
+
+- name: iRODS running
+  ansible.builtin.systemd_service: {name: irods, state: started, enabled: true, daemon_reload: true}
+
+- name: Apply pending restarts before the zone upgrade
+  ansible.builtin.meta: flush_handlers
+
+- name: iRODS answers the service account
+  become: true
+  become_user: irods
+  ansible.builtin.command: ils /{{ _zone_name }}
+  vars: {_zone_name: "{{ (yoda_config.zone | default({})).name | default('tempZone') }}"}
+  register: _ils
+  retries: 30
+  delay: 2
+  until: _ils.rc == 0
+  changed_when: false
+
+- name: Zone at the packaged version (migrations and content sync; idempotent)
+  become: true
+  become_user: irods
+  ansible.builtin.command: yoda-admin zone upgrade --wait 120
+  register: _zone
+  changed_when: "'changes: 0' not in _zone.stdout"
+  when: yoda_zone_upgrade
+
+- name: Scheduled jobs
+  ansible.builtin.systemd_service: {name: yoda-jobs, state: started, enabled: true}
+  when: yoda_jobs

@@ -1,0 +1,6 @@
+- name: restart irods
+  ansible.builtin.systemd_service: {name: irods, state: restarted, daemon_reload: true}
+
+- name: restart yoda-jobs
+  ansible.builtin.systemd_service: {name: yoda-jobs, state: restarted}
+  when: yoda_jobs

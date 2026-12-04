@@ -44,6 +44,10 @@ contents:
   - src: /build/src/packaging/pkg/ruleset/yoda-ruleset-enable
     dst: /usr/sbin/yoda-ruleset-enable
     file_info: {mode: 0755}
+  # Renders setup_irods.py's JSON from yoda.yml and the secrets (VM setup and the provider image).
+  - src: /build/src/packaging/pkg/ruleset/provider-config.py
+    dst: /usr/lib/yoda/provider/provider-config.py
+    file_info: {mode: 0755}
   - src: /build/src/packaging/pkg/ruleset/yoda-jobs.service
     dst: /usr/lib/systemd/system/yoda-jobs.service
   - dst: /etc/yoda/rules.d

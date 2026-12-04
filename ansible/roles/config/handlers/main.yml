@@ -1,0 +1,9 @@
+- name: yoda render
+  ansible.builtin.command: yoda-admin config render
+  register: _render
+  changed_when: "'changed: none' not in _render.stdout"
+  notify: yoda restart services
+
+# Only services that are running restart (try-restart); the roles start them the first time.
+- name: yoda restart services
+  ansible.builtin.command: systemctl try-restart yoda-portal yoda-davrods yoda-jobs

@@ -35,7 +35,6 @@ RUN --mount=type=secret,id=extra_ca,required=false \
 COPY dist/yoda-admin_*.deb dist/yoda-ruleset_*.deb dist/yoda-pam_*.deb /tmp/pkgs/
 RUN apt-get update -qq && apt-get install -y -qq /tmp/pkgs/*.deb >/dev/null && rm -rf /tmp/pkgs /var/lib/apt/lists/* && \
     rm -f /etc/yoda/secrets/*
-COPY provider-config.py /usr/lib/yoda/provider/provider-config.py
 COPY entrypoint.sh /usr/lib/yoda/provider/entrypoint.sh
 
 EXPOSE 1247 20000-20199

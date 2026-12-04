@@ -1,0 +1,4 @@
+# Reference PostgreSQL for the iRODS catalog on the provider host, from the distribution.
+# Production setups often bring their own: skip this role and point the provider at it.
+yoda_db_name: ICAT
+yoda_db_user: irods

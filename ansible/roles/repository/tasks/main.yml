@@ -1,0 +1,79 @@
+- name: Check the repository URL
+  ansible.builtin.assert:
+    that: yoda_repo_url | length > 0
+    fail_msg: set yoda_repo_url to where the yoda-packaging repository is served
+
+- name: Repository (Ubuntu)
+  when: ansible_facts['os_family'] == 'Debian'
+  block:
+    - name: Keyring directory
+      ansible.builtin.file: {path: /etc/apt/keyrings, state: directory, mode: "0755"}
+
+    - name: Yoda signing key
+      ansible.builtin.get_url:
+        url: "{{ yoda_repo_key_url }}"
+        dest: /etc/apt/keyrings/yoda.asc
+        mode: "0644"
+
+    - name: Yoda repository
+      ansible.builtin.copy:
+        dest: /etc/apt/sources.list.d/yoda.sources
+        mode: "0644"
+        content: |
+          Types: deb
+          URIs: {{ yoda_repo_url }}/apt
+          Suites: {{ ansible_facts['distribution_release'] }}
+          Components: {{ yoda_channel }}
+          Signed-By: /etc/apt/keyrings/yoda.asc
+      register: _yoda_apt_repo
+
+    - name: iRODS signing key
+      ansible.builtin.get_url:
+        url: "{{ yoda_irods_key_url }}"
+        dest: /etc/apt/keyrings/irods.asc
+        mode: "0644"
+      when: yoda_irods_repo
+
+    - name: iRODS repository
+      ansible.builtin.copy:
+        dest: /etc/apt/sources.list.d/irods.sources
+        mode: "0644"
+        content: |
+          Types: deb
+          URIs: https://packages.irods.org/apt/
+          Suites: {{ ansible_facts['distribution_release'] }}
+          Components: main
+          Architectures: amd64
+          Signed-By: /etc/apt/keyrings/irods.asc
+      register: _irods_apt_repo
+      when: yoda_irods_repo
+
+    - name: Refresh the package index
+      ansible.builtin.apt: {update_cache: true}
+      when: _yoda_apt_repo is changed or _irods_apt_repo is changed
+
+- name: Repository (EL9)
+  when: ansible_facts['os_family'] == 'RedHat'
+  block:
+    - name: EPEL (irods-runtime needs fmt and spdlog)
+      ansible.builtin.dnf: {name: epel-release, state: present}
+      when: yoda_irods_repo
+
+    - name: Yoda repository
+      ansible.builtin.yum_repository:
+        name: yoda
+        description: "Yoda {{ yoda_channel }}"
+        baseurl: "{{ yoda_repo_url }}/rpm/{{ yoda_channel }}/el{{ ansible_facts['distribution_major_version'] }}/$basearch"
+        gpgcheck: true
+        repo_gpgcheck: true
+        gpgkey: "{{ yoda_repo_key_url }}"
+
+    - name: iRODS repository
+      ansible.builtin.yum_repository:
+        name: renci-irods
+        description: iRODS
+        baseurl: "https://packages.irods.org/yum/pool/el{{ ansible_facts['distribution_major_version'] }}/$basearch"
+        gpgcheck: true
+        repo_gpgcheck: true
+        gpgkey: "{{ yoda_irods_key_url }}"
+      when: yoda_irods_repo

@@ -1,0 +1,63 @@
+- name: PostgreSQL packages
+  ansible.builtin.package:
+    name: "{{ 'postgresql' if ansible_facts['os_family'] == 'Debian' else 'postgresql-server' }}"
+    state: present
+
+- name: Initialise the cluster (EL9)
+  ansible.builtin.command: postgresql-setup --initdb
+  args: {creates: /var/lib/pgsql/data/PG_VERSION}
+  when: ansible_facts['os_family'] == 'RedHat'
+
+- name: Password authentication for local TCP connections (EL9 defaults to ident)
+  ansible.builtin.lineinfile:
+    path: /var/lib/pgsql/data/pg_hba.conf
+    regexp: '^host\s+all\s+all\s+{{ item | regex_escape }}\s'
+    line: "host    all             all             {{ item }}            md5"
+  loop: [127.0.0.1/32, "::1/128"]
+  when: ansible_facts['os_family'] == 'RedHat'
+  notify: restart postgresql
+
+- name: PostgreSQL running
+  ansible.builtin.systemd_service: {name: postgresql, state: started, enabled: true}
+
+- name: Flush a pending restart
+  ansible.builtin.meta: flush_handlers
+
+- name: Catalog password (secret icat_db_password)
+  ansible.builtin.slurp: {src: /etc/yoda/secrets/icat_db_password}
+  register: _icat_secret
+  no_log: true
+
+- name: Catalog role and database
+  become: true
+  become_user: postgres
+  ansible.builtin.shell: |
+    set -e
+    psql -v ON_ERROR_STOP=1 -v pw="$YODA_ICAT_PW" -q <<'SQL'
+    DO $$ BEGIN
+      IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '{{ yoda_db_user }}') THEN
+        CREATE ROLE "{{ yoda_db_user }}" LOGIN;
+      END IF;
+    END $$;
+    ALTER ROLE "{{ yoda_db_user }}" PASSWORD :'pw';
+    SQL
+    if ! psql -tAc "SELECT 1 FROM pg_database WHERE datname = '{{ yoda_db_name }}'" | grep -q 1; then
+      createdb -O "{{ yoda_db_user }}" "{{ yoda_db_name }}"; echo changed
+    fi
+  args: {executable: /bin/bash}
+  environment:
+    YODA_ICAT_PW: "{{ (_icat_secret.content | b64decode).strip() }}"
+  register: _db
+  changed_when: "'changed' in _db.stdout"
+  no_log: true
+
+- name: Yoda's catalog setting (standard_conforming_strings off for the iRODS database)
+  become: true
+  become_user: postgres
+  ansible.builtin.shell: |
+    v=$(psql -tAc "SELECT coalesce((SELECT 'set' FROM pg_db_role_setting s JOIN pg_database d ON d.oid = s.setdatabase
+         WHERE d.datname = '{{ yoda_db_name }}' AND 'standard_conforming_strings=off' = ANY(s.setconfig)), '')")
+    if [ "$v" != set ]; then psql -qc 'ALTER DATABASE "{{ yoda_db_name }}" SET standard_conforming_strings = off'; echo changed; fi
+  args: {executable: /bin/bash}
+  register: _scs
+  changed_when: "'changed' in _scs.stdout"

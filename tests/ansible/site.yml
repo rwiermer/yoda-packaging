@@ -1,0 +1,13 @@
+# Test site: one host, native authentication so the test can use rods.
+yoda_repo_url: file:///srv/repo
+yoda_config:
+  environment: development
+  zone:
+    name: tempZone
+    host: provider.yoda.test       # this host's name: iRODS places the default resource on it
+    auth_scheme: native
+    replication_resources: []
+    ca_certificate_file: /etc/yoda/tls/ca.crt
+  urls: {portal: portal.yoda.test, davrods: data.yoda.test, public: public.yoda.test}
+  features: {notifications: false}
+# yoda_config_dropins (with this host's address for anonymous WebDAV) come from inside.sh.

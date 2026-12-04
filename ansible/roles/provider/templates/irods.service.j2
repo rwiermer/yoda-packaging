@@ -1,0 +1,19 @@
+# {{ ansible_managed }} (yoda.deploy.provider, as roles/irods_icat in Yoda)
+[Unit]
+Description=iRODS
+After=local-fs.target network.target postgresql.service
+
+[Service]
+Type=notify-reload
+ExecStart=/usr/sbin/irodsServer
+KillMode=mixed
+Restart=on-failure
+User=irods
+Group=irods
+RuntimeDirectory=irods
+WorkingDirectory=/var/lib/irods
+RestartPreventExitStatus=255
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target
