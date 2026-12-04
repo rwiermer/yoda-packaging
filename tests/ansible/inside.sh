@@ -161,6 +161,10 @@ if [ -d /srv/repo-next ]; then
   echo "== day to day: update to the next package release"
   before="$(yoda-admin --version)"
   ln -sfn /srv/repo-next /srv/repo
+  # apt's file: method treats an index file with the same modification time as the copy it has as
+  # unchanged. CI builds both repositories at once, so their InRelease files can share the second:
+  # forget the copies, as a published release (a new mtime) would make apt do.
+  rm -f /var/lib/apt/lists/_srv_repo_* 2>/dev/null || true
   # As if the index had aged past yoda_package_cache_valid_time since the last run.
   run --check -e yoda_package_cache_valid_time=0 > /tmp/check4.log 2>&1 || { tail -40 /tmp/check4.log; fail "check mode with an update available"; }
   grep -A1 "TASK \[.*Yoda updates within the channel" /tmp/check4.log | grep -q '^changed' \
