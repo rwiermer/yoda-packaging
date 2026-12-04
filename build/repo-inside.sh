@@ -25,7 +25,7 @@ gpg --batch --yes --armor --export "$FPR" > /repo/yoda-packaging.asc
 if [ "$KIND" = apt ]; then
   A=/repo/apt
   mkdir -p "$A/pool/$CHANNEL" "$A/dists/noble/$CHANNEL/binary-amd64"
-  cp /dist/noble/*.deb "$A/pool/$CHANNEL/"
+  for f in /dist/*/noble/*.deb; do if [ -e "$f" ]; then cp "$f" "$A/pool/$CHANNEL/"; fi; done
   cd "$A"
   apt-ftparchive packages "pool/$CHANNEL" > "dists/noble/$CHANNEL/binary-amd64/Packages"
   gzip -9nkf "dists/noble/$CHANNEL/binary-amd64/Packages"
@@ -45,7 +45,7 @@ if [ "$KIND" = apt ]; then
 else
   R="/repo/rpm/$CHANNEL/el9/x86_64"
   mkdir -p "$R"
-  cp /dist/el9/*.rpm "$R/"
+  for f in /dist/*/el9/*.rpm; do if [ -e "$f" ]; then cp "$f" "$R/"; fi; done
   # Refuse unsigned or wrongly signed RPMs: the repo promises gpgcheck=1.
   rpm --import /repo/yoda-packaging.asc
   # Mirrored upstream RPMs (DavRODS) are signed with the repository key here; anything else

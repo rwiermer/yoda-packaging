@@ -48,11 +48,7 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
-        with:
-          go-version: stable
-          cache: false
-      - run: go install github.com/goreleaser/nfpm/v2/cmd/nfpm@v2.49.0
+      - run: build/install-nfpm.sh
       - uses: actions/download-artifact@v4
         with:
           name: ci-signing-key
@@ -62,12 +58,27 @@ jobs:
           YODA_SIGNING_KEY: ${{ runner.temp }}/ci-signing.key
           YODA_NEXT_RELEASE: "1"
         run: build/build-packages.sh ${{ matrix.target }}
-      - name: Test packages
-        run: tests/test-packages.sh ${{ matrix.target }}
       - uses: actions/upload-artifact@v4
         with:
           name: packages-${{ matrix.target }}
           path: dist/${{ matrix.target }}/
+
+  package-tests:
+    # Beside the repository and the Ansible jobs, which only need the built packages.
+    needs: packages
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [noble, el9]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: packages-${{ matrix.target }}
+          path: dist/${{ matrix.target }}/
+      - name: Test packages
+        run: tests/test-packages.sh ${{ matrix.target }}
 
   repository:
     needs: packages
@@ -87,12 +98,10 @@ jobs:
         env:
           YODA_SIGNING_KEY: ${{ runner.temp }}/in/ci-signing-key/ci-signing.key
         run: |
-          build/make-repo.sh "$RUNNER_TEMP/repo" dist
-          # The same repository after publishing the next release (Ansible update test).
-          cp -a "$RUNNER_TEMP/repo" "$RUNNER_TEMP/repo-next"
-          build/make-repo.sh "$RUNNER_TEMP/repo-next" dist-next
-      - name: Install from it, refuse tampered metadata
-        run: tests/test-repo.sh "$RUNNER_TEMP/repo"
+          # Side by side: the repository, and the same after publishing the next release (Ansible update test).
+          build/make-repo.sh "$RUNNER_TEMP/repo" dist & cur=$!
+          build/make-repo.sh "$RUNNER_TEMP/repo-next" dist dist-next & next=$!
+          wait "$cur" && wait "$next"
       - uses: actions/upload-artifact@v4
         with:
           name: repository
@@ -103,6 +112,18 @@ jobs:
           name: repository-next
           path: ${{ runner.temp }}/repo-next/
           retention-days: 3
+
+  repository-tests:
+    needs: repository
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: repository
+          path: ${{ runner.temp }}/repo
+      - name: Install from it, refuse tampered metadata
+        run: tests/test-repo.sh "$RUNNER_TEMP/repo"
 
   ansible:
     # The VM flavor: the yoda.deploy collection on a clean systemd host, from the signed repository.
