@@ -9,6 +9,32 @@ permissions:
   contents: read
 
 jobs:
+  changes:
+    # Documentation alone (Markdown, docs/, LICENSE) needs no packages, images or integration
+    # tests; the unit job still runs. Any other change, a manual run, or a diff that cannot be
+    # worked out gets the full set. Skipped jobs count as passed for required checks.
+    runs-on: ubuntu-24.04
+    outputs:
+      integration: ${{ steps.diff.outputs.integration }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: diff
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          integration=true
+          case "$EVENT" in pull_request|push)
+            if files="$(git diff --name-only "$BASE...$HEAD")" && [ -n "$files" ]; then
+              echo "$files"
+              if ! grep -qvE '(\.md$|^docs/|^LICENSE$)' <<<"$files"; then integration=false; fi
+            fi ;;
+          esac
+          echo "integration=$integration" | tee -a "$GITHUB_OUTPUT"
+
   unit:
     strategy:
       matrix:
@@ -27,6 +53,8 @@ jobs:
 
   testkey:
     # A throwaway signing key, so pull requests exercise the signing and repository path too.
+    needs: changes
+    if: needs.changes.outputs.integration == 'true'
     runs-on: ubuntu-24.04
     steps:
       - run: |
