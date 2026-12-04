@@ -129,3 +129,46 @@ def test_top_level_defaults_are_copies():
     a = cfgmod.with_defaults({})
     a["text_file_extensions"].append("exe")
     assert "exe" not in cfgmod.with_defaults({})["text_file_extensions"]
+
+
+PUBKEY = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGl1YmxpY2F0aW9uLXRlc3Qta2V5LWZvci15b2Rh"
+
+
+def test_publication_defaults_follow_urls_and_mode():
+    full = cfgmod.with_defaults({"urls": {"public": "public.example.org:8443"}})
+    assert full["publication"]["enabled"] is False
+    assert full["publication"]["public_host"] == "public.example.org"
+    assert full["datacite"]["url"] == "https://api.datacite.org"
+    assert cfgmod.with_defaults({"datacite": {"mode": "test"}})["datacite"]["url"] == "https://api.test.datacite.org"
+    assert cfgmod.with_defaults({"datacite": {"mode": "mock"}})["datacite"]["url"] == "http://datacite-mock:8080"
+    own = cfgmod.with_defaults({"datacite": {"mode": "test", "url": "https://proxy.example.org"}})
+    assert own["datacite"]["url"] == "https://proxy.example.org"
+
+
+@pytest.mark.parametrize("cfg,fragment", [
+    ({"datacite": {"mode": "fake"}}, "datacite.mode"),
+    ({"datacite": {"url": "api.datacite.org"}}, "datacite.url"),
+    ({"publication": {"public_host_key": "not a key"}}, "publication.public_host_key"),
+    ({"publication": {"public_ssh_port": 0}}, "publication.public_ssh_port"),
+    ({"publication": {"enabled": True}, "instance": {"datacite_prefix": "10.1"}}, "datacite.username"),
+    ({"publication": {"enabled": True}, "datacite": {"mode": "mock"}}, "instance.datacite_prefix"),
+    ({"public": {"landingpage_theme": "acme"}}, "public.landingpage_theme"),
+    ({"public": {"oai_database": "mysql"}}, "public.oai_database"),
+    ({"public": {"listen": "8083"}}, "public.listen"),
+    ({"public": {"inbox_authorized_keys": ["ssh-ed25519 !!"]}}, "public.inbox_authorized_keys[0]"),
+    ({"ruleset": {"datacite_username": "X"}}, "set datacite.username instead"),
+    ({"ruleset": {"datacite_rest_api_url": "https://x"}}, "set datacite.url"),
+])
+def test_publication_validation(cfg, fragment):
+    errs = cfgmod.validate(cfg)
+    assert any(fragment in e for e in errs), errs
+
+
+def test_valid_publication_config():
+    cfg = {"publication": {"enabled": True, "public_host": "inbox.internal", "public_host_key": PUBKEY},
+           "datacite": {"mode": "test", "username": "UU.YODA", "publisher": "Utrecht University"},
+           "instance": {"datacite_prefix": "10.80000"},
+           "public": {"inbox_authorized_keys": [PUBKEY + " provider"]}}
+    assert cfgmod.validate(cfg) == []
+    mock = {"publication": {"enabled": True}, "datacite": {"mode": "mock"}, "instance": {"datacite_prefix": "10.0000"}}
+    assert cfgmod.validate(mock) == []

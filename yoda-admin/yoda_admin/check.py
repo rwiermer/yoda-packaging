@@ -40,10 +40,21 @@ def checks(raw: Dict[str, Any], with_zone: bool, with_http: bool) -> List[Result
     need = ["flask_secret_key"] if _installed("portal") else []
     if full["features"]["tokens"]:
         need.append("token_database_password")
+    if full["publication"]["enabled"] and _installed("ruleset"):
+        need.append("publication_ssh_key")
+        if full["datacite"]["mode"] != "mock":
+            need.append("datacite_password")
     # Presence only: the secret may not be readable by the user running the check (e.g. irods).
     missing = [n for n in need if secrets.path_of(n) is None]
     out.append(("secrets.present", "fail" if missing else "ok",
                 ("missing: " + ", ".join(missing)) if missing else "required secrets present"))
+
+    if full["publication"]["enabled"] and _installed("ruleset"):
+        pub = full["publication"]
+        out.append(("publication.host_key", "ok" if pub["public_host_key"] else "fail",
+                    f"{pub['public_host']} pinned" if pub["public_host_key"] else
+                    f"publication.public_host_key is not set: the provider refuses to connect to {pub['public_host']} "
+                    "(`yoda-admin publication hostkey` on the public host prints it)"))
 
     versions = {c: _installed(c) for c in ("ruleset", "portal", "davrods", "pam", "admin")}
     present = {c: v for c, v in versions.items() if v}

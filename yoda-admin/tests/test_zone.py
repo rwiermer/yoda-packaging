@@ -218,3 +218,15 @@ def test_dry_run_reports_a_schema_out_of_sync(irods):
     c = zone.upgrade(full, dry_run=True)
     assert irods.log == []
     assert sorted(c.changed) == ["default schema", "schema default-3"]
+
+
+def test_public_host_avus_and_verbose_mode(irods):
+    zone.upgrade(cfgmod.with_defaults({"urls": {"public": "public.example.org"},
+                                       "publication": {"public_host": "inbox.internal", "verbose": True}}))
+    assert irods.avus[("/tempZone/yoda", "org_public_host")] == "inbox.internal"
+    assert irods.avus[("/tempZone/yoda", "org_public_vhost")] == "public.example.org"
+    assert irods.avus[("/tempZone/yoda", "org_moai_host")] == "public.example.org"
+    assert irods.avus[("/tempZone/yoda", "org_publication_verbose_mode")] == "Yes"
+    zone.upgrade(cfgmod.with_defaults({"urls": {"public": "public.example.org:8443"}}))
+    assert ("/tempZone/yoda", "org_publication_verbose_mode") not in irods.avus
+    assert irods.avus[("/tempZone/yoda", "org_public_host")] == "public.example.org"

@@ -71,12 +71,21 @@ def ruleset_values(full: Dict[str, Any]) -> Dict[str, Any]:
         v["token_length"] = str(full["portal"]["token_length"])
         v["token_lifetime"] = str(full["portal"]["token_lifetime"])
         v["token_expiration_notification"] = str(full["portal"]["token_expiration_notification"])
+    if full["publication"]["enabled"]:
+        dc = full["datacite"]
+        v["datacite_rest_api_url"] = dc["url"].rstrip("/")
+        v["datacite_username"] = dc["username"] or "yoda-mock"
+        v["datacite_publisher"] = dc["publisher"]
+        v["datacite_tls_verify"] = dc["tls_verify"]
     v.update(full.get("ruleset") or {})
     for name in ("smtp_password", "datacite_password", "eus_api_secret", "sram_api_key",
                  "token_database_password"):
         s = secrets.read(name)
         if s is not None:
             v[name] = s
+    if (full["publication"]["enabled"] and full["datacite"]["mode"] == "mock"
+            and "datacite_password" not in v):
+        v["datacite_password"] = "mock"    # the mock accepts any credentials
     return v
 
 
@@ -316,6 +325,70 @@ def irods_files(full: Dict[str, Any], dry_run: bool = False) -> List[str]:
     return changed
 
 
+SSH_DROPIN = "/etc/ssh/ssh_config.d/50-yoda-publication.conf"
+PUBLICATION_KEY = ".ssh/yoda_publication"      # under the service account's home
+
+
+def known_hosts_line(full: Dict[str, Any]) -> str:
+    pub = full["publication"]
+    if not pub["public_host_key"]:
+        return ""
+    host = pub["public_host"] if pub["public_ssh_port"] == 22 else f"[{pub['public_host']}]:{pub['public_ssh_port']}"
+    return f"{host} {' '.join(pub['public_host_key'].split()[:2])}\n"
+
+
+def ssh_config(full: Dict[str, Any], home: str) -> str:
+    """How the iRODS service account reaches inbox@public_host: tools/securecopy.sh runs plain
+    `ssh inbox@<host>` and `scp`, so everything else comes from this system-wide drop-in."""
+    pub = full["publication"]
+    svc = full["zone"]["service_account"]
+    return (HEADER +
+            f"Match host {pub['public_host']} localuser {svc}\n"
+            f"    Port {pub['public_ssh_port']}\n"
+            f"    IdentityFile {os.path.join(home, PUBLICATION_KEY)}\n"
+            "    IdentitiesOnly yes\n"
+            f"    UserKnownHostsFile {os.path.join(paths.GENERATED, 'publication', 'known_hosts')}\n"
+            "    StrictHostKeyChecking yes\n"
+            "    BatchMode yes\n"
+            "    ConnectTimeout 5\n")
+
+
+def publication_files(full: Dict[str, Any], dry_run: bool = False) -> List[str]:
+    """The provider side of publication: the SSH key of the service account, the pinned host key of
+    the public host and the ssh client settings. Removed again when publication is off."""
+    try:
+        acct = pwd.getpwnam(full["zone"]["service_account"])
+    except KeyError:
+        return []                                  # no iRODS server on this host
+    changed = []
+    dropin = paths.p(SSH_DROPIN)
+    known = os.path.join(paths.GENERATED, "publication", "known_hosts")
+    keyfile = paths.p(os.path.join(acct.pw_dir, PUBLICATION_KEY))
+    if not full["publication"]["enabled"]:
+        for f in (dropin, known, keyfile):
+            if os.path.lexists(f):
+                changed.append(f)
+                if not dry_run:
+                    os.unlink(f)
+        return changed
+    if _write_file(dropin, ssh_config(full, acct.pw_dir), 0o644, dry_run=dry_run):
+        changed.append(dropin)
+    if _write_file(known, known_hosts_line(full), 0o644, dry_run=dry_run):
+        changed.append(known)
+    key = secrets.read("publication_ssh_key")
+    if key:
+        d = os.path.dirname(keyfile)
+        if not os.path.isdir(d):
+            changed.append(d)
+            if dry_run:
+                return changed
+            os.makedirs(d, mode=0o700)
+            os.chown(d, acct.pw_uid, acct.pw_gid)
+        if _put(keyfile, (key + "\n").encode(), 0o600, acct.pw_uid, acct.pw_gid, dry_run):
+            changed.append(keyfile)
+    return changed
+
+
 def link_themes(dest: str) -> List[str]:
     """Collect theme directories from the portal, theme packages and /etc/yoda/themes into one
     directory the portal reads (later sources override earlier ones)."""
@@ -364,6 +437,7 @@ def render_all(raw: Dict[str, Any], components: List[str], version: str,
                 changed.append(p)
     if "irods" in components:
         changed += irods_files(full, dry_run=dry_run)
+        changed += publication_files(full, dry_run=dry_run)
     if "davrods" in components:
         from . import davrods
         g = davrods.gen_dir()

@@ -117,9 +117,73 @@ SCHEMA: Dict[str, Dict[str, tuple]] = {
         # anonymous account in only from these and 127.0.0.1 (rules_uu.cfg remote_anonymous_access).
         "anonymous_client_addresses": (list, []),
     },
+    # Data publication (vault -> DOI -> landing page and OAI-PMH). The provider pushes landing
+    # pages and metadata over SSH to inbox@public_host (tools/securecopy.sh in the ruleset).
+    "publication": {
+        "enabled": (bool, False),
+        "public_host": (str, None),        # SSH target (AVU org_public_host); default: host of urls.public
+        "public_ssh_port": (int, 22),
+        "public_host_key": (str, None),    # "ssh-ed25519 AAAA...": pinned in known_hosts, no ssh-keyscan
+        "verbose": (bool, False),          # AVU org_publication_verbose_mode
+    },
+    # DOI registration. The password is the secret datacite_password.
+    "datacite": {
+        "mode": (str, "datacite"),          # datacite | test | mock
+        "url": (str, None),                 # default per mode, see DATACITE_URLS
+        "username": (str, ""),              # DataCite repository ID
+        "publisher": (str, ""),
+        "tls_verify": (bool, True),
+    },
+    # The public host (package/image yoda-public): landing pages, moai (OAI-PMH) and the SSH inbox.
+    "public": {
+        "listen": (str, "127.0.0.1:8083"),  # landing pages and /oai, plain HTTP behind the edge
+        "trusted_proxies": (list, ["127.0.0.1"]),
+        "threads": (int, 5),
+        "landingpage_theme": (str, "uu"),
+        "oai": (bool, True),
+        "oai_repository_name": (str, "Yoda"),
+        "oai_admin_email": (str, ""),
+        "oai_database": (str, "sqlite"),    # sqlite | postgresql
+        "inbox_authorized_keys": (list, []),   # public keys of the providers that publish here
+    },
     # Escape hatch: any rules_uu.cfg key, validated against the installed ruleset.
     "ruleset": {},
 }
+
+DATACITE_MODES = ("datacite", "test", "mock")
+DATACITE_URLS = {
+    "datacite": "https://api.datacite.org",
+    "test": "https://api.test.datacite.org",
+    "mock": "http://datacite-mock:8080",    # the quickstart's mock service
+}
+LANDINGPAGE_THEMES = ("uu", "vu", "wur")
+OAI_DATABASES = ("sqlite", "postgresql")
+# rules_uu.cfg keys that have a structured home: setting them under `ruleset:` is an error.
+RULESET_OWNED = {
+    "datacite_rest_api_url": "datacite.url (or datacite.mode)",
+    "datacite_username": "datacite.username",
+    "datacite_publisher": "datacite.publisher",
+    "datacite_tls_verify": "datacite.tls_verify",
+}
+SSH_KEY_TYPES = ("ssh-ed25519", "ssh-rsa", "ecdsa-sha2-nistp256", "ecdsa-sha2-nistp384", "ecdsa-sha2-nistp521")
+
+
+def _ssh_public_key_ok(v: str) -> bool:
+    import base64
+    import binascii
+    parts = v.split()
+    if len(parts) < 2 or parts[0] not in SSH_KEY_TYPES:
+        return False
+    try:
+        base64.b64decode(parts[1], validate=True)
+    except (binascii.Error, ValueError):
+        return False
+    return True
+
+
+def host_of(hostport: str) -> str:
+    """host[:port] -> host."""
+    return hostport.rsplit(":", 1)[0] if ":" in hostport else hostport
 
 TOP_LEVEL = {"version": int, "environment": str, "text_file_extensions": list}
 TOP_DEFAULTS = {"version": CONFIG_VERSION, "environment": "production",
@@ -180,6 +244,12 @@ def with_defaults(cfg: Dict[str, Any]) -> Dict[str, Any]:
     d = out["davrods"]
     if not d["auth_scheme"]:
         d["auth_scheme"] = "Native" if z["auth_scheme"] == "native" else "PAM"
+    pub = out["publication"]
+    if not pub["public_host"]:
+        pub["public_host"] = host_of(out["urls"]["public"])
+    dc = out["datacite"]
+    if not dc["url"]:
+        dc["url"] = DATACITE_URLS.get(dc["mode"], DATACITE_URLS["datacite"])
     if not z["ca_certificate_file"]:
         z["ca_certificate_file"] = next((f for f in DISTRO_CA_BUNDLES if os.path.exists(f)), DISTRO_CA_BUNDLES[0])
     return out
@@ -278,14 +348,41 @@ def validate(cfg: Dict[str, Any], ruleset_root: Optional[str] = None) -> List[st
     if any(k in SECRET_KEYS for k in oidc):
         errors.append("portal.oidc: put the client secret in the secrets directory, not in yoda.yml")
 
+    if full["datacite"]["mode"] not in DATACITE_MODES:
+        errors.append(f"datacite.mode: must be one of {', '.join(DATACITE_MODES)}")
+    if full["datacite"]["url"] and not full["datacite"]["url"].startswith(("https://", "http://")):
+        errors.append("datacite.url: expected an http(s):// URL")
+    pub = full["publication"]
+    if pub["public_host_key"] and not _ssh_public_key_ok(pub["public_host_key"]):
+        errors.append("publication.public_host_key: expected an SSH public key (\"ssh-ed25519 AAAA...\")")
+    if not 0 < pub["public_ssh_port"] < 65536:
+        errors.append("publication.public_ssh_port: expected a port number")
+    if pub["enabled"] and full["datacite"]["mode"] != "mock" and not full["datacite"]["username"]:
+        errors.append("datacite.username: required when publication.enabled (or use datacite.mode: mock)")
+    if pub["enabled"] and not full["instance"]["datacite_prefix"]:
+        errors.append("instance.datacite_prefix: required when publication.enabled")
+    pc = full["public"]
+    if pc["landingpage_theme"] not in LANDINGPAGE_THEMES:
+        errors.append(f"public.landingpage_theme: must be one of {', '.join(LANDINGPAGE_THEMES)}")
+    if pc["oai_database"] not in OAI_DATABASES:
+        errors.append(f"public.oai_database: must be one of {', '.join(OAI_DATABASES)}")
+    v = pc["listen"]
+    if ":" not in v or not v.rsplit(":", 1)[1].isdigit():
+        errors.append("public.listen: expected host:port")
+    for i, k in enumerate(pc["inbox_authorized_keys"]):
+        if not isinstance(k, str) or not _ssh_public_key_ok(k):
+            errors.append(f"public.inbox_authorized_keys[{i}]: expected an SSH public key")
+
     rs = cfg.get("ruleset") or {}
     for k in rs:
+        if k in RULESET_OWNED:
+            errors.append(f"ruleset.{k}: set {RULESET_OWNED[k]} instead")
         if k in SECRET_KEYS:
             errors.append(f"ruleset.{k}: secrets belong in the secrets directory (/etc/yoda/secrets/{k}), not in yoda.yml")
     if ruleset_root and os.path.exists(os.path.join(ruleset_root, "util", "config.py")):
         opts = ruleset_options(ruleset_root)
         for k, v in rs.items():
-            if k in SECRET_KEYS:
+            if k in SECRET_KEYS or k in RULESET_OWNED:
                 continue
             if k not in opts:
                 errors.append(f"ruleset.{k}: not an option of the installed ruleset")

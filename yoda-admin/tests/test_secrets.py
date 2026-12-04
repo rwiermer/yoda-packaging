@@ -12,7 +12,10 @@ def test_init_generates_irods_safe_values_with_0600(root):
     for n in created:
         f = os.path.join(paths.SECRETS, n)
         v = open(f).read().strip()
-        assert len(v) == 32 and v.isalnum()
+        if secrets.KNOWN[n][1] == "ssh":
+            assert v.startswith("-----BEGIN OPENSSH PRIVATE KEY-----")
+        else:
+            assert len(v) == 32 and v.isalnum()
         assert stat.S_IMODE(os.stat(f).st_mode) == 0o600
     assert stat.S_IMODE(os.stat(paths.SECRETS).st_mode) == 0o711
 
@@ -64,3 +67,17 @@ def test_set_refuses_unknown_names(root):
 
 def test_every_reader_is_a_known_secret():
     assert set(secrets.READERS) <= set(secrets.KNOWN)
+
+
+def test_ssh_keys_are_generated_and_their_public_half_derived(root):
+    secrets.init()
+    pub = secrets.ssh_public_key("publication_ssh_key")
+    assert pub.startswith("ssh-ed25519 AAAA") and pub.endswith(" publication_ssh_key")
+    assert secrets.ssh_public_key("public_inbox_host_key") != pub
+    assert secrets.ssh_public_key("sram_api_key") is None      # not set
+
+
+def test_ssh_keys_are_skipped_without_ssh_keygen(root, monkeypatch):
+    monkeypatch.setattr(secrets.shutil, "which", lambda _n: None)
+    created = secrets.init()
+    assert "publication_ssh_key" not in created and "flask_secret_key" in created

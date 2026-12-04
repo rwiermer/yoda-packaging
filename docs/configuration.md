@@ -9,6 +9,7 @@ files it writes.
 | Any Yoda setting: zone, URLs, features, portal, DavRODS, jobs, `ruleset` keys | `/etc/yoda/yoda.yml` and drop-ins in `/etc/yoda/yoda.d/` | `yoda-admin config render` | `/etc/yoda/generated/` (`rules_uu.cfg`, `core.re`, `flask.cfg`, DavRODS `httpd.conf`, `pam.json`), `/etc/pam.d/irods` |
 | Catalog database connection (host, port, name, user) | `database:` in `yoda.yml` | `yoda-admin config render` (component `irods`) | `plugin_configuration.database` in `/etc/irods/server_config.json` |
 | A secret (passwords, keys, client secrets) | `/etc/yoda/secrets/<name>`, set with `yoda-admin secrets set <name>` (value on stdin) | the services read it at start; `rules_uu.cfg` and `server_config.json` get it on render | — |
+| Publication: DataCite, the public host, landing pages, OAI-PMH | `publication:`, `datacite:` and `public:` in `yoda.yml` (not `ruleset:`: `ruleset.datacite_*` is refused) | `yoda-admin config render` (components `ruleset`, `irods`, `public`) and `yoda-admin zone upgrade` (AVUs) | `rules_uu.cfg`, `/etc/ssh/ssh_config.d/50-yoda-publication.conf`, `/etc/yoda/generated/publication/known_hosts`, `~irods/.ssh/yoda_publication`, AVUs `org_public_host` and others on `/<zone>/yoda` |
 | Who may read a secret | nowhere: fixed in `yoda-admin` (`secrets.READERS`) | `yoda-admin secrets init` (packages and Ansible run it) | modes and groups in `/etc/yoda/secrets/` |
 | TLS certificate, key, DH parameters, CA | `/etc/yoda/tls/` | `yoda-admin config render` (component `irods`) | `/etc/irods/tls/` |
 | Which Yoda release | the package repository channel (`yoda_channel`) | the package manager | `/usr/...` |
@@ -46,3 +47,29 @@ connection is kept in line with `yoda.yml`. Everything else in that file belongs
 includes the zone key, the negotiation key and the rodsadmin password, which are written once
 from their secrets. Rotating those three needs a change inside iRODS that no tool here makes
 yet.
+
+## Publication
+
+Publishing a vault package registers a DOI with DataCite, then the provider copies the landing
+page and the metadata over SSH to `inbox@publication.public_host` (the ruleset's
+`securecopy.sh`). The public host serves the landing pages and the OAI-PMH endpoint (moai) at
+`urls.public`. Off by default; on a provider:
+
+```yaml
+publication:
+  enabled: true
+  public_host: public.example.org      # SSH target; default: the host in urls.public
+  public_ssh_port: 22
+  public_host_key: "ssh-ed25519 AAAA..."  # `yoda-admin publication hostkey` on the public host
+datacite:
+  mode: datacite                       # datacite | test (api.test.datacite.org) | mock
+  username: UU.YODA                    # DataCite repository ID; password: secret datacite_password
+  publisher: Utrecht University
+instance:
+  datacite_prefix: "10.12345"
+```
+
+The provider's key is the secret `publication_ssh_key` (`yoda-admin secrets init` makes one);
+`yoda-admin publication pubkey` prints the line the public host needs in
+`public.inbox_authorized_keys`. The host key is pinned: there is no trust on first use, and
+the provider refuses to publish until `public_host_key` is set.
