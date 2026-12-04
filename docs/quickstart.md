@@ -1,7 +1,7 @@
 # Quickstart from a fresh host
 
 This guide takes a freshly installed machine to a running Yoda quickstart stack: prerequisites,
-building the packages and images, and starting the stack. It ends with development mode
+getting the images (the released ones, or your own build), and starting the stack. It ends with development mode
 (`./yoda dev up`), which [development.md](development.md) describes in depth.
 
 Supported hosts are Ubuntu 24.04 and Rocky, Alma or RHEL 9, on x86_64. macOS works for
@@ -11,12 +11,12 @@ development with the caveats in [macOS](#macos-development-machines).
 
 | Tool | Used by | Why |
 |---|---|---|
-| Docker Engine with the Compose v2 and Buildx plugins | everything | `./yoda` runs `docker compose`; `build/build-images.sh` builds with BuildKit secrets; `build/build-packages.sh` builds in a clean distro container |
-| `git` | `build/build-packages.sh`, `./yoda dev up` | clones the pinned Yoda ruleset, portal and Ansible sources |
-| `curl`, `sha256sum` | `build/build-packages.sh` | download and verify the upstream DavRODS package |
-| `make` | `./yoda dev up` and `./yoda dev sync` | compiles the ruleset's `rules-uu.re` |
+| Docker Engine with the Compose v2 plugin | everything | `./yoda` runs `docker compose` |
+| `git` | getting this repository; `build/build-packages.sh`, `./yoda dev up` | clones this repository, and the pinned Yoda ruleset, portal and Ansible sources |
 | `bash` 4.4 or newer | `./yoda` and the build scripts | the default on Linux; macOS needs a newer one (see below) |
-| Optional: `python3` with `pytest` and `pyyaml`; `jq` | the `yoda-admin` unit tests; reading the provider's JSON log | only for development |
+| Only to build the images yourself: the Docker Buildx plugin, `curl`, `sha256sum` | `build/build-images.sh`, `build/build-packages.sh` | BuildKit secrets; download and verify the upstream DavRODS package |
+| Only for development mode: `make` | `./yoda dev up` and `./yoda dev sync` | compiles the ruleset's `rules-uu.re` |
+| Optional: `python3` with `pytest` and `pyyaml`; `jq`; `cosign` | the `yoda-admin` unit tests; reading the provider's JSON log; verifying the released images | development, and checking signatures |
 
 You do not need nfpm, iRODS, PostgreSQL, Python packages, OpenSSL or a web server on the host:
 they all run in containers. `build/build-packages.sh` takes nfpm from its official image, pinned in
@@ -25,9 +25,10 @@ provider image.
 
 The host also needs:
 
-- Network access to GitHub, Docker Hub, `ghcr.io`, `quay.io` (only for `--oidc`) and
-  `packages.irods.org`, plus your distribution's package mirrors during the image build.
-- About 10 GB of free disk space for the images, build cache and data, and 4 GB of RAM.
+- Network access to GitHub, Docker Hub, `ghcr.io` and `quay.io` (only for `--oidc`). To build
+  the images yourself, also `packages.irods.org` and your distribution's package mirrors.
+- About 4 GB of free disk space with the released images (10 GB to build them yourself, for the
+  build cache), and 4 GB of RAM.
 - Free TCP ports 443 and 1247 (iRODS), or the ports you choose (see [Ports](#ports)).
 
 Docker Hub limits anonymous image pulls per IP address. If `./yoda up` or a build fails with
@@ -108,17 +109,119 @@ below, and give Docker itself the proxy settings
 The scripts call `docker` and `docker compose` and build with BuildKit secrets. Podman is not
 tested with them; use Docker Engine as above.
 
-## Build and start
+## Get the images
+
+The stack runs three Yoda images: `yoda-provider`, `yoda-portal` and `yoda-davrods`. Use the
+released ones, or build them yourself from this repository.
+
+### The released images (no build)
+
+Each release of this repository publishes the images to the GitHub Container Registry, signed
+with cosign:
+
+| Image | Tags |
+|---|---|
+| `ghcr.io/rwiermer/yoda-provider` | `2.1.4`, `2.1.4-1`, `2.1` |
+| `ghcr.io/rwiermer/yoda-portal` | the same |
+| `ghcr.io/rwiermer/yoda-davrods` | the same |
+| `ghcr.io/rwiermer/yoda-public` | the same, from the first release with publication |
+| `ghcr.io/rwiermer/yoda-datacite-mock` | the same, from the first release with publication (quickstart only) |
+
+A release from before publication has no `yoda-public` and `yoda-datacite-mock`: run
+`./yoda init --registry ghcr.io/rwiermer --version <that release> --no-publication`.
+
+The tags are: `2.1.4`, the Yoda release; `2.1.4-1`, that release in packaging release 1 (a
+rebuild, for example for a security fix, gets `-2`); and `2.1`, which moves to the newest 2.1.x.
+
+Tell `./yoda init` where to get them. It writes the choice to `config/images.env`, so every later
+command (`up`, `demo`, `dev up` ...) uses the same images, and Compose pulls them on the first
+`./yoda up`:
+
+```sh
+cd quickstart
+./yoda init --registry ghcr.io/rwiermer --version 2.1.4
+./yoda up
+```
+
+Which version to choose:
+
+- The quickstart files (`compose.yml`, the `./yoda` script, `yoda.yml.example`) belong to a
+  release too. Use the version in `versions.env` of your checkout (`YODA_VERSION`), or check out
+  the tag of the release you run (`git checkout v2.1.4-1`).
+- Pin an exact tag (`2.1.4` or `2.1.4-1`) for a stack that changes only when you decide. `2.1`
+  gets each patch release when you next pull.
+
+To update to newer images of the same tag (for `2.1`, the newest patch release), or after changing
+`YODA_VERSION` in `config/images.env`:
+
+```sh
+./yoda compose pull
+./yoda up
+```
+
+The provider upgrades the zone at start when a new ruleset needs it; `./yoda admin zone status`
+shows its state.
+
+To switch an existing `config/` between released and local images, edit `config/images.env`:
+`YODA_REGISTRY=ghcr.io/rwiermer/` (with the slash) for the released images, empty for local ones.
+
+#### Verifying the images (optional)
+
+The release workflow signs each image with cosign (keyless, with the workflow's GitHub identity)
+and attaches an SPDX SBOM as a signed attestation. Check both before you run them. Use cosign
+3 or newer: cosign 2 does not find these signatures and reports "no signatures found". Install it
+from the [cosign releases](https://github.com/sigstore/cosign/releases), or run its image:
+
+```sh
+cosign() { docker run --rm ghcr.io/sigstore/cosign/cosign:v3.0.5 "$@"; }
+for img in provider portal davrods; do
+  cosign verify "ghcr.io/rwiermer/yoda-$img:2.1.4" \
+    --certificate-identity-regexp '^https://github.com/rwiermer/yoda-packaging/.github/workflows/release.yml@' \
+    --certificate-oidc-issuer https://token.actions.githubusercontent.com > /dev/null && echo "yoda-$img: verified"
+done
+```
+
+Each image prints "The cosign claims were validated" and "verified". To print the SBOM of one:
+
+```sh
+cosign verify-attestation --type spdxjson ghcr.io/rwiermer/yoda-provider:2.1.4 \
+  --certificate-identity-regexp '^https://github.com/rwiermer/yoda-packaging/.github/workflows/release.yml@' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  | jq -r '.payload' | base64 -d | jq '.predicate.packages[] | {name, versionInfo}'
+```
+
+A signature proves that the image was built and pushed by this repository's release workflow.
+A tag can move to a newer image later, so to check the images you have actually pulled, verify
+them by digest:
+
+```sh
+for img in provider portal davrods; do
+  ref="$(docker image inspect --format '{{index .RepoDigests 0}}' "ghcr.io/rwiermer/yoda-$img:2.1.4")"
+  cosign verify "$ref" \
+    --certificate-identity-regexp '^https://github.com/rwiermer/yoda-packaging/.github/workflows/release.yml@' \
+    --certificate-oidc-issuer https://token.actions.githubusercontent.com > /dev/null && echo "$ref: verified"
+done
+```
+
+### Your own build
+
+To run a change of your own in the images, or a version that has not been released:
 
 ```sh
 build/build-packages.sh noble    # deb packages into dist/noble (the images are built from these)
 build/build-images.sh            # yoda-provider, yoda-portal and yoda-davrods images
 cd quickstart
-./yoda init                      # config/: yoda.yml, secrets, TLS; --oidc adds a test IdP
+./yoda init                      # without --registry: the images you just built
 ./yoda up
 ```
 
-The first build takes about 10 minutes. `./yoda up` waits until every service is healthy (a
+The first build takes about 10 minutes.
+
+## Start
+
+Whichever images you chose, `./yoda init` creates `config/` (`--oidc` adds a test identity
+provider; the options for host ports are under [Ports](#ports)), and `./yoda up` starts the stack.
+`./yoda up` waits until every service is healthy (a
 minute or two on the first start, which bootstraps the zone; `./yoda up --no-wait` returns at
 once) and then prints where to go and how to sign in:
 

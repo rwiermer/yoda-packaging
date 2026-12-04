@@ -150,8 +150,9 @@ jobs:
             done
             cosign "$@"
           }
-          # yoda-datacite-mock is for tests and the quickstart only: built, never released.
-          for img in provider portal davrods public; do
+          # yoda-datacite-mock is for tests and the quickstart only, released so that the quickstart
+          # can publish from the released images too (./yoda init --registry).
+          for img in provider portal davrods public datacite-mock; do
             src="${REGISTRY}yoda-$img:$V"
             for t in "$V" "$FULL" "$CHANNEL"; do
               docker tag "$src" "${REGISTRY}yoda-$img:$t"
@@ -163,12 +164,23 @@ jobs:
             docker run --rm -v /var/run/docker.sock:/var/run/docker.sock anchore/syft:v1.57.2 \
               "docker:$src" -o spdx-json > "sbom-$img.spdx.json"
             # Packages-only SBOM for the attestation. Keyless cosign uploads the whole attestation
-            # to the public Rekor log, which answers 502 Bad Gateway to requests above about 16 MB;
-            # the per-file entries of the full SBOM push the provider image over that limit.
-            docker run --rm -e SYFT_FILE_METADATA_SELECTION=none \
-              -v /var/run/docker.sock:/var/run/docker.sock anchore/syft:v1.57.2 \
-              "docker:$src" -o spdx-json > "sbom-$img.attest.spdx.json"
+            # (base64, so a third larger) to the public Rekor log, which answers 502 Bad Gateway to
+            # requests above about 16 MB. The provider's full SBOM is about 20 MB, much of it per-file
+            # entries and their relationships, so drop the files and every relationship that
+            # points at one; packages and their relationships to each other stay.
+            jq -c '([.SPDXID] + [.packages[].SPDXID] | map({(.): true}) | add) as $keep
+              | del(.files)
+              | .relationships |= map(select($keep[.spdxElementId] and $keep[.relatedSpdxElement]))' \
+              "sbom-$img.spdx.json" > "sbom-$img.attest.spdx.json"
+            jq -r '"sections (bytes): " + ([to_entries[] | "\(.key)=\(.value | tojson | length)"] | join(" "))' \
+              "sbom-$img.attest.spdx.json"
             size=$(stat -c %s "sbom-$img.attest.spdx.json")
+            if [ "$size" -gt 10000000 ]; then
+              # Still too big: drop the generated CPE references; each package keeps its purl.
+              jq -c '.packages[] |= (if .externalRefs then .externalRefs |= map(select(.referenceType != "cpe23Type")) else . end)' \
+                "sbom-$img.attest.spdx.json" > sbom.tmp && mv sbom.tmp "sbom-$img.attest.spdx.json"
+              size=$(stat -c %s "sbom-$img.attest.spdx.json")
+            fi
             echo "yoda-$img: full SBOM $(stat -c %s "sbom-$img.spdx.json") bytes, attested SBOM $size bytes"
             if [ "$size" -gt 10000000 ]; then
               echo "::error::attested SBOM for yoda-$img is $size bytes; Rekor rejects attestations above about 16 MB"

@@ -132,6 +132,18 @@ code="$("${dav[@]}" -X PROPFIND -H 'Depth: 0' -o /dev/null -w '%{http_code}' "ht
 echo "PASS anonymous WebDAV serves the published package, not the rest of the vault"
 ./yoda demo >/tmp/demo3.txt 2>&1 || { cat /tmp/demo3.txt; fail "./yoda demo after publication"; }
 grep -q "published: DOI $doi" /tmp/demo3.txt || fail "a second ./yoda demo changed the publication: $(cat /tmp/demo3.txt)"
+# Portal themes (docs/portal-themes.md): a copy of a portal theme passes the check on every page as
+# every demo user; a template error fails it, and the stock theme comes back.
+./yoda theme new citest --from vu >/dev/null || fail "./yoda theme new"
+./yoda theme use citest >/dev/null || fail "./yoda theme use"
+./yoda theme check >/tmp/theme.txt 2>&1 || { cat /tmp/theme.txt; fail "./yoda theme check (vu copy)"; }
+grep -q "PASS 6/6 theme assets served from the theme" /tmp/theme.txt || fail "theme assets: $(cat /tmp/theme.txt)"
+printf '{%% if %%}\n' >> config/themes/citest/index.html
+! ./yoda theme check citest --users anonymous >/tmp/theme2.txt 2>&1 || fail "./yoda theme check passed a broken template"
+grep -q "^ERROR index.html:" /tmp/theme2.txt && grep -q "TemplateSyntaxError" /tmp/theme2.txt \
+  || fail "theme check did not report the template error: $(cat /tmp/theme2.txt)"
+./yoda theme use uu >/dev/null && rm -rf config/themes/citest
+echo "PASS ./yoda theme: new, use, check (and a broken template fails the check)"
 # Anubis: browsers get a proof-of-work page, AI crawlers are refused, API clients pass (smoke test above).
 # A browser accepts gzip: Anubis spot-checks that a challenged client does and denies one that
 # does not (about 1 request in 80 without --compressed).

@@ -16,10 +16,10 @@ Status: prototype, packaging Yoda v2.1.4 on iRODS 5.0.2. Design: [Yoda as packag
 | `yoda-admin/` | `yoda-admin` CLI: config (`/etc/yoda/yoda.yml` + `yoda.d/`; where each setting lives: [docs/configuration.md](docs/configuration.md)), secrets, zone migrations, jobs, checks |
 | `pkg/`, `nfpm/` | Package scripts, systemd units and nFPM specs for `yoda-admin`, `yoda-ruleset`, `yoda-portal`, `yoda-davrods`, `yoda-pam`, `yoda-public` (landing pages, OAI-PMH with moai, the SSH inbox; upstream `davrods` is mirrored into the repository) |
 | `build/` | `build-packages.sh noble|el9` (packages into `dist/`, RPMs signed with `YODA_SIGNING_KEY`), `make-repo.sh` (signed apt and dnf repository), `build-images.sh`, `update-upstream.sh` (show or pin the upstream Yoda release) |
-| `images/` | `yoda-provider` (iRODS 5 + ruleset + PAM stack; also the `jobs` role), `yoda-portal` (non-root, mod_wsgi-express), `yoda-davrods` (non-root, read-only), `yoda-public` (roles web, harvest, inbox; non-root), `yoda-datacite-mock` (tests and quickstart only, not released) |
+| `images/` | `yoda-provider` (iRODS 5 + ruleset + PAM stack; also the `jobs` role), `yoda-portal` (non-root, mod_wsgi-express), `yoda-davrods` (non-root, read-only), `yoda-public` (roles web, harvest, inbox; non-root), `yoda-datacite-mock` (tests and the quickstart only) |
 | `quickstart/` | All-in-one Compose stack: PostgreSQL, provider, jobs, portal, DavRODS, Caddy TLS edge, Anubis, publication (public host, DataCite mock); `--oidc` adds a Keycloak test IdP |
 | `ansible/` | Collection `yoda.deploy`: repository, config, database, provider, portal, davrods, public, publication_keys roles; `single_host` and `multi_host` playbooks |
-| `docs/` | [quickstart.md](docs/quickstart.md) (from a fresh host, prerequisites included), [development.md](docs/development.md) (edit, debug and test with live reload), [releasing.md](docs/releasing.md), [migrating.md](docs/migrating.md) (from the Yoda playbook) |
+| `docs/` | [quickstart.md](docs/quickstart.md) (from a fresh host, prerequisites included), [development.md](docs/development.md) (edit, debug and test with live reload), [portal-themes.md](docs/portal-themes.md) (develop and test a portal theme), [releasing.md](docs/releasing.md), [migrating.md](docs/migrating.md) (from the Yoda playbook) |
 | `tests/` | `test-packages.sh noble|el9`, `test-repo.sh <repo>`, `test-quickstart.sh [--oidc] [--datacite-test]`, `test-ansible.sh noble|el9 <repo> [next-repo]` (install, drift check and repair, update); unit tests in `yoda-admin/tests` |
 | `.github/workflows/` | `build.yml` (every push and PR; nightly also a publication on DataCite's test system), `release.yml` (tags), `upstream.yml` (daily upstream watch) |
 
@@ -29,11 +29,14 @@ From a fresh Ubuntu 24.04 or Rocky/Alma/RHEL 9 host, including installing Docker
 prerequisites: [docs/quickstart.md](docs/quickstart.md). In short:
 
 ```sh
-build/build-packages.sh noble          # needs Docker (Compose v2, Buildx), git, curl
-build/build-images.sh
-cd quickstart && ./yoda init && ./yoda up      # ./yoda init --oidc: sign-in with a test IdP
+cd quickstart
+./yoda init --registry ghcr.io/rwiermer --version 2.1.4   # the released, signed images; --oidc: test IdP
+./yoda up
 ./yoda demo                                    # optional: demo users, groups and sample data
 ```
+
+To build the images yourself instead (needs Docker with Buildx, git and curl):
+`build/build-packages.sh noble && build/build-images.sh`, then `./yoda init` without `--registry`.
 
 `./yoda up` waits until the stack is healthy, then prints the URLs and how to sign in (`./yoda info`
 prints it again): the portal at https://localhost as `rods`, with the password in
