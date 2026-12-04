@@ -1,0 +1,268 @@
+# Quickstart from a fresh host
+
+This guide takes a freshly installed machine to a running Yoda quickstart stack: prerequisites,
+building the packages and images, and starting the stack. It ends with development mode
+(`./yoda dev up`), which [development.md](development.md) describes in depth.
+
+Supported hosts are Ubuntu 24.04 and Rocky, Alma or RHEL 9, on x86_64. macOS works for
+development with the caveats in [macOS](#macos-development-machines).
+
+## What the quickstart needs
+
+| Tool | Used by | Why |
+|---|---|---|
+| Docker Engine with the Compose v2 and Buildx plugins | everything | `./yoda` runs `docker compose`; `build/build-images.sh` builds with BuildKit secrets; `build/build-packages.sh` builds in a clean distro container |
+| `git` | `build/build-packages.sh`, `./yoda dev up` | clones the pinned Yoda ruleset, portal and Ansible sources |
+| `curl`, `sha256sum` | `build/build-packages.sh` | download and verify the upstream DavRODS package |
+| `make` | `./yoda dev up` and `./yoda dev sync` | compiles the ruleset's `rules-uu.re` |
+| `bash` 4.4 or newer | `./yoda` and the build scripts | the default on Linux; macOS needs a newer one (see below) |
+| Optional: `python3` with `pytest` and `pyyaml`; `jq` | the `yoda-admin` unit tests; reading the provider's JSON log | only for development |
+
+You do not need nfpm, iRODS, PostgreSQL, Python packages, OpenSSL or a web server on the host:
+they all run in containers. `build/build-packages.sh` takes nfpm from its official image, pinned in
+`versions.env`, and `./yoda init` makes the secrets and certificates with the tools inside the
+provider image.
+
+The host also needs:
+
+- Network access to GitHub, Docker Hub, `ghcr.io`, `quay.io` (only for `--oidc`) and
+  `packages.irods.org`, plus your distribution's package mirrors during the image build.
+- About 10 GB of free disk space for the images, build cache and data, and 4 GB of RAM.
+- Free TCP ports 443 (or the port in `YODA_HTTPS_PORT`) and 1247 (iRODS).
+
+Docker Hub limits anonymous image pulls per IP address. If `./yoda up` or a build fails with
+`429 Too Many Requests`, run `docker login` with a (free) Docker Hub account and try again.
+
+## Install the prerequisites
+
+### Ubuntu 24.04
+
+```sh
+sudo apt-get update
+sudo apt-get install -y ca-certificates curl git make
+
+# Docker Engine from Docker's repository (Ubuntu's own docker.io lacks the Compose v2 plugin)
+sudo install -m 0755 -d /etc/apt/keyrings
+sudo curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc
+sudo chmod a+r /etc/apt/keyrings/docker.asc
+sudo tee /etc/apt/sources.list.d/docker.sources <<SRC
+Types: deb
+URIs: https://download.docker.com/linux/ubuntu
+Suites: $(. /etc/os-release && echo "${UBUNTU_CODENAME:-$VERSION_CODENAME}")
+Components: stable
+Architectures: $(dpkg --print-architecture)
+Signed-By: /etc/apt/keyrings/docker.asc
+SRC
+sudo apt-get update
+sudo apt-get install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
+```
+
+### Rocky, Alma or RHEL 9
+
+```sh
+sudo dnf -y install dnf-plugins-core git make
+# Podman and Buildah conflict with Docker's packages; remove them if they are installed
+sudo dnf -y remove podman buildah runc || true
+
+# Docker Engine from Docker's repository (the RHEL repository works on Rocky and Alma too)
+sudo dnf config-manager --add-repo https://download.docker.com/linux/rhel/docker-ce.repo
+sudo dnf -y install docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
+```
+
+`curl` and `sha256sum` are part of the base system. When `dnf` asks to accept Docker's GPG key,
+check that its fingerprint is `060A 61C5 1B55 8A7F 742B 77AA C52F EB6B 621E 9F35`.
+
+### Then, on both
+
+Start Docker, and let your user run it without `sudo`. Log out and in again (or run `newgrp
+docker`) for the group to take effect. Membership of the `docker` group is equivalent to root
+access on the host.
+
+```sh
+sudo systemctl enable --now docker
+sudo usermod -aG docker "$USER"
+```
+
+Check the result. Each command must print a version:
+
+```sh
+docker version --format '{{.Server.Version}}'
+docker compose version        # v2 or newer; the old docker-compose v1 does not work
+docker buildx version
+git --version && make --version | head -1
+```
+
+Get this repository:
+
+```sh
+git clone https://github.com/rwiermer/yoda-packaging.git
+cd yoda-packaging
+```
+
+Behind a TLS-intercepting proxy, also set `BUILD_CA_BUNDLE=/path/ca.crt` for the build scripts
+below, and give Docker itself the proxy settings
+([Docker daemon proxy configuration](https://docs.docker.com/engine/daemon/proxy/)).
+
+### Podman
+
+The scripts call `docker` and `docker compose` and build with BuildKit secrets. Podman is not
+tested with them; use Docker Engine as above.
+
+## Build and start
+
+```sh
+build/build-packages.sh noble    # deb packages into dist/noble (the images are built from these)
+build/build-images.sh            # yoda-provider, yoda-portal and yoda-davrods images
+cd quickstart
+./yoda init                      # config/: yoda.yml, secrets, TLS; --oidc adds a test IdP
+./yoda up
+```
+
+The first build takes about 10 minutes. `./yoda up` waits until every service is healthy (a
+minute or two on the first start, which bootstraps the zone; `./yoda up --no-wait` returns at
+once) and then prints where to go and how to sign in:
+
+```text
+Yoda is running. The certificate is self-signed, so the browser warns once per address.
+  Portal:            https://localhost
+  WebDAV:            https://data.localhost  (drive mapping, rclone, Cyberduck, curl)
+  Public WebDAV:     https://public.data.localhost  (anonymous, read-only)
+  iRODS (iCommands): localhost port 1247, zone tempZone
+
+  Sign in as:        rods (administrator)
+  Its password:      cat config/secrets/irods_admin_password
+
+  For a demo with sample users, groups and data: ./yoda demo
+```
+
+`./yoda info` prints this again at any time.
+
+### Sign in to the portal
+
+1. Open <https://localhost> and accept the self-signed certificate.
+2. On the first visit, Anubis (the bot protection) shows a proof-of-work page for a few seconds.
+3. Enter the user name `rods`, then the password from `cat config/secrets/irods_admin_password`.
+
+`rods` is the iRODS administrator: it sees the administration pages but is in no research group,
+so the research area starts empty. For something to show, add the demo content below.
+
+Browsers resolve `*.localhost` to your own machine. To reach the stack from other machines, run
+`./yoda init --domain yoda.example.org` (on a fresh `config/`) and point the DNS names
+`yoda.example.org`, `data.yoda.example.org` and `public.data.yoda.example.org` at the host.
+
+If port 443 is taken, set `YODA_HTTPS_PORT=8443` (export it, or prefix both `./yoda init` and
+`./yoda up`) and use `https://localhost:8443`.
+
+### When it does not start
+
+- `./yoda up` reports a service as unhealthy: `./yoda logs provider` shows each startup step
+  (`[yoda-provider] ...`), and `./yoda admin check --zone` reports the configuration, secrets and
+  zone state.
+- `port is already allocated`: another service uses 443 or 1247. Use `YODA_HTTPS_PORT` for the
+  first; stop the other iRODS server for the second.
+- The browser shows "502" or "connection refused" right after a start: the portal is still
+  starting; wait until `./yoda up` has returned.
+
+## A demo instance
+
+```sh
+./yoda demo
+```
+
+This adds content for a demonstration. It is idempotent, so you can run it again at any time,
+and it only adds: nothing that exists is changed or removed.
+
+| User | Role in the demo |
+|---|---|
+| `researcher` | member of `research-demo-project` and `research-demo-lab`: uploads data, fills in metadata, submits to the vault |
+| `viewer` | read-only member of `research-demo-project` |
+| `groupmanager` | manager of both research groups: adds and removes members in the group manager |
+| `datamanager` | data manager of the `demo` category (`datamanager-demo`): accepts or rejects vault submissions |
+
+All four have the password in `config/demo_user_password`. `research-demo-project` holds sample
+data, uploaded as `researcher`: a `README.md` and two experiment folders with a CSV of
+measurements, a protocol and, in `experiment-01`, an image. `experiment-01` already has valid
+metadata, so you can submit it right away.
+
+A demo walk-through, best with two browser windows (or a private window) for the two users:
+
+1. **Researcher.** Sign in as `researcher`. Open *Research*, then `research-demo-project`, and
+   browse the files. View `experiment-01/overview.png` from its menu, download a CSV, and upload
+   a file of your own.
+2. **Metadata.** Open `experiment-01` and choose *Metadata*: the form is filled in. Edit a field
+   and save; the form checks it against the group's metadata schema.
+3. **Submit.** On `experiment-01`, choose *Submit*. The folder is now locked for changes.
+4. **Data manager.** Sign in as `datamanager` and open the same folder: *Accept* it (or
+   *Reject* it to show the way back).
+5. **Vault.** Within a minute, the jobs service copies the accepted folder into
+   `vault-demo-project`. Open *Vault* as `researcher` to see the archived copy, its metadata and its
+   provenance. From there the data package can be submitted for publication.
+6. **Groups.** Sign in as `groupmanager`, open *Group Manager* and add `viewer` to
+   `research-demo-lab`, or change a member's role.
+7. **WebDAV.** Mount <https://data.localhost> as a network drive (or use Cyberduck or rclone) as
+   `researcher`: the same folders appear under `research-demo-project`.
+
+Things to know:
+
+- Publication to DataCite and the public landing pages need settings and accounts this quickstart
+  does not have, so the walk-through stops at the vault.
+- With `./yoda init --oidc`, the zone uses PAM instead of native passwords, so the demo users'
+  passwords are not checked the same way and are not tested in that mode. `./yoda demo` then also adds the OIDC test
+  user `researcher@yoda.test` to `research-demo-project`. Sign in with that user for the demo
+  (password in `config/secrets/oidc_test_user_password`).
+- To start over with an empty zone: `./yoda down -v`, then `./yoda up` and `./yoda demo`. The
+  `-v` removes all data in the stack.
+
+### Stop and remove
+
+`./yoda down` stops the stack; your data stays in Docker volumes and is there again after the
+next `./yoda up`. `./yoda down -v` removes the volumes too, and with them all data.
+
+## Development mode
+
+To work on the ruleset, the portal or `yoda-admin`, you need `make` (installed above) and, for
+the `yoda-admin` unit tests, Python 3 with `pytest` and `pyyaml`:
+
+```sh
+sudo apt-get install -y python3-pytest python3-yaml jq           # Ubuntu 24.04
+sudo dnf -y install python3-pip jq && pip3 install --user pytest pyyaml   # Rocky, Alma or RHEL 9
+```
+
+Then, in `quickstart/`:
+
+```sh
+./yoda dev up       # clones the pinned ruleset and portal into src/ and starts the stack with them
+```
+
+The edit loop, debugging and tests are in [development.md](development.md).
+
+## macOS development machines
+
+The images are x86_64 only, and the stack has been tested only on Linux. On a Mac it is expected
+to run under Docker Desktop, but this guide's steps are not verified there:
+
+- Install [Docker Desktop](https://docs.docker.com/desktop/setup/install/mac-install/). It
+  includes Compose v2 and Buildx. On Apple silicon, turn on "Use Rosetta for x86_64/amd64
+  emulation" in its settings, and give it at least 4 GB of memory.
+- Install the command line tools and a current bash with [Homebrew](https://brew.sh). macOS ships
+  bash 3.2, and with it `./yoda up` stops with "unbound variable":
+
+  ```sh
+  xcode-select --install                 # git and make
+  brew install bash coreutils            # bash 5; sha256sum for build/build-packages.sh
+  ```
+
+  Open a new terminal and check that `bash --version` reports 5.x.
+- On Apple silicon, build and run the x86_64 images:
+
+  ```sh
+  export DOCKER_DEFAULT_PLATFORM=linux/amd64
+  ```
+
+  Without it, the package build and the image build use arm64 base images, and the image build
+  fails on the x86_64-only iRODS packages.
+- Keep the repository under your home directory, which Docker Desktop shares with containers by
+  default.
+
+Everything runs under emulation on Apple silicon, so expect the build and the stack to be
+several times slower than on Linux.
