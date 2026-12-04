@@ -14,8 +14,8 @@ portal virtualenv, the TLS edge and the configuration that `yoda-admin` renders 
 
 - Docker with Compose v2 and Buildx, `git` and `make`. How to install them on Ubuntu, Rocky/RHEL 9
   and macOS: [quickstart.md](quickstart.md#install-the-prerequisites).
-- To build packages and images: `nfpm`
-  (`build/install-nfpm.sh` installs the release pinned in `versions.env` into `~/.local/bin`).
+- To build packages and images, nothing more: `build/build-packages.sh` runs nfpm from its official
+  image, pinned in `versions.env`.
 - `python3` with `pytest` and `pyyaml` for the `yoda-admin` unit tests.
 - Optional: an editor with a Debug Adapter Protocol client, such as VS Code with the Python extension.
 
@@ -175,7 +175,7 @@ stops with `RULE_ENGINE_ERROR` on the quickstart, so run the tests by prefix.
 For this repository, CI runs the following on every push. They run locally the same way:
 
 ```sh
-bash -n build/*.sh tests/*.sh tests/ansible/*.sh images/provider/entrypoint.sh quickstart/yoda pkg/*/*.sh
+bash -n build/*.sh tests/*.sh tests/ansible/*.sh images/provider/entrypoint.sh quickstart/yoda quickstart/demo/seed.sh pkg/*/*.sh
 python3 tests/check-versions.py
 tests/test-packages.sh noble             # install, configure, run and remove the packages in a clean container
 tests/test-quickstart.sh [--oidc]        # end to end through the TLS edge

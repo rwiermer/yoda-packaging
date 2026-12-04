@@ -9,7 +9,6 @@ TARGET="${1:?usage: build-packages.sh noble|el9 [outdir]}"
 OUT="${2:-$HERE/dist/$TARGET}"
 source "$HERE/versions.env"
 DOCKER="${DOCKER:-docker}"
-NFPM="${NFPM:-$(command -v nfpm || echo "$HOME/go/bin/nfpm")}"
 case "$TARGET" in
   noble) IMAGE=ubuntu:24.04 ;;
   el9)   IMAGE=rockylinux/rockylinux:9 ;;
@@ -45,6 +44,18 @@ if [ ! -f "$SRC/$dav_file" ] || ! echo "$dav_sum  $SRC/$dav_file" | sha256sum -c
 fi
 echo "$dav_sum  $SRC/$dav_file" | sha256sum -c --quiet
 cp "$SRC/$dav_file" "$OUT/"
+
+# nfpm from its official image (NFPM_IMAGE, pinned by digest): the static binary is copied out
+# once per digest and mounted into the build container. NFPM=/path/to/nfpm uses a binary of your own.
+if [ -z "${NFPM:-}" ]; then
+  NFPM="$HERE/.cache/nfpm/nfpm-${NFPM_IMAGE##*@sha256:}"
+  if [ ! -x "$NFPM" ]; then
+    mkdir -p "$HERE/.cache/nfpm"
+    cid="$($DOCKER create "$NFPM_IMAGE")"
+    $DOCKER cp "$cid:/usr/bin/nfpm" "$NFPM.tmp" && $DOCKER rm "$cid" >/dev/null
+    chmod 0755 "$NFPM.tmp" && mv "$NFPM.tmp" "$NFPM"
+  fi
+fi
 
 # Optional: an extra CA the build container must trust (a TLS-intercepting proxy).
 CA_ARGS=()

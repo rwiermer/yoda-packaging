@@ -43,7 +43,6 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-      - run: build/install-nfpm.sh
       - name: Signing key
         env:
           KEY: ${{ secrets.YODA_SIGNING_KEY }}

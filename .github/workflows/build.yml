@@ -23,7 +23,7 @@ jobs:
       - run: python -m pytest -q yoda-admin/tests
       - run: python tests/check-versions.py
       - name: Lint shell
-        run: bash -n build/*.sh tests/*.sh tests/ansible/*.sh images/provider/entrypoint.sh quickstart/yoda pkg/*/*.sh
+        run: bash -n build/*.sh tests/*.sh tests/ansible/*.sh images/provider/entrypoint.sh quickstart/yoda quickstart/demo/seed.sh pkg/*/*.sh
 
   testkey:
     # A throwaway signing key, so pull requests exercise the signing and repository path too.
@@ -48,7 +48,6 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-      - run: build/install-nfpm.sh
       - uses: actions/download-artifact@v4
         with:
           name: ci-signing-key

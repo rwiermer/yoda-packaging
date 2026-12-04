@@ -57,6 +57,12 @@ code="$("${dav[@]}" -X PROPFIND -H 'Depth: 1' -o /tmp/dav-anon.xml -w '%{http_co
 code="$("${dav[@]}" -T /tmp/dav-up.bin -o /dev/null -w '%{http_code}' "https://public.data.localhost:$port/x.bin")"
 [ "$code" = 403 ] || fail "anonymous WebDAV upload not refused (HTTP $code)"
 echo "PASS anonymous WebDAV lists published data and refuses uploads (HTTP $code)"
+# Demo content: users, groups and sample data, idempotent, and the research-to-vault flow with them.
+./yoda demo >/tmp/demo.txt 2>&1 || { cat /tmp/demo.txt; fail "./yoda demo"; }
+grep -q "metadata saved" /tmp/demo.txt || fail "./yoda demo did not save the sample metadata: $(cat /tmp/demo.txt)"
+./yoda demo >/tmp/demo2.txt 2>&1 || { cat /tmp/demo2.txt; fail "./yoda demo (second run)"; }
+! grep -qiE " (created|uploaded|saved)|error" /tmp/demo2.txt || fail "./yoda demo is not idempotent: $(cat /tmp/demo2.txt)"
+python3 "$here/tests/demo-smoke.py" "https://localhost:$port" config/demo_user_password || fail "demo users and data"
 # Anubis: browsers get a proof-of-work page, AI crawlers are refused, API clients pass (smoke test above).
 # A browser accepts gzip: Anubis spot-checks that a challenged client does and denies one that
 # does not (about 1 request in 80 without --compressed).

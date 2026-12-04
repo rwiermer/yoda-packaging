@@ -13,14 +13,14 @@ development with the caveats in [macOS](#macos-development-machines).
 |---|---|---|
 | Docker Engine with the Compose v2 and Buildx plugins | everything | `./yoda` runs `docker compose`; `build/build-images.sh` builds with BuildKit secrets; `build/build-packages.sh` builds in a clean distro container |
 | `git` | `build/build-packages.sh`, `./yoda dev up` | clones the pinned Yoda ruleset, portal and Ansible sources |
-| `curl`, `sha256sum`, `tar` | `build/install-nfpm.sh`, `build/build-packages.sh` | download and verify nFPM and the upstream DavRODS package |
-| `nfpm` | `build/build-packages.sh` | builds the deb and rpm packages; `build/install-nfpm.sh` installs the pinned release |
+| `curl`, `sha256sum` | `build/build-packages.sh` | download and verify the upstream DavRODS package |
 | `make` | `./yoda dev up` and `./yoda dev sync` | compiles the ruleset's `rules-uu.re` |
 | `bash` 4.4 or newer | `./yoda` and the build scripts | the default on Linux; macOS needs a newer one (see below) |
 | Optional: `python3` with `pytest` and `pyyaml`; `jq` | the `yoda-admin` unit tests; reading the provider's JSON log | only for development |
 
-You do not need iRODS, PostgreSQL, Python packages, OpenSSL or a web server on the host: they all
-run in containers, and `./yoda init` makes the secrets and certificates with the tools inside the
+You do not need nfpm, iRODS, PostgreSQL, Python packages, OpenSSL or a web server on the host:
+they all run in containers. `build/build-packages.sh` takes nfpm from its official image, pinned in
+`versions.env`, and `./yoda init` makes the secrets and certificates with the tools inside the
 provider image.
 
 The host also needs:
@@ -60,7 +60,7 @@ sudo apt-get install -y docker-ce docker-ce-cli containerd.io docker-buildx-plug
 ### Rocky, Alma or RHEL 9
 
 ```sh
-sudo dnf -y install dnf-plugins-core git make tar
+sudo dnf -y install dnf-plugins-core git make
 # Podman and Buildah conflict with Docker's packages; remove them if they are installed
 sudo dnf -y remove podman buildah runc || true
 
@@ -92,16 +92,11 @@ docker buildx version
 git --version && make --version | head -1
 ```
 
-Get this repository and install the pinned nFPM. `build/install-nfpm.sh` puts it in
-`~/.local/bin`; Ubuntu adds that directory to `PATH` at your next login if it exists, and on other
-systems you add it yourself:
+Get this repository:
 
 ```sh
 git clone https://github.com/rwiermer/yoda-packaging.git
 cd yoda-packaging
-build/install-nfpm.sh
-export PATH="$HOME/.local/bin:$PATH"   # add to ~/.bashrc to keep it
-nfpm --version
 ```
 
 Behind a TLS-intercepting proxy, also set `BUILD_CA_BUNDLE=/path/ca.crt` for the build scripts
@@ -123,30 +118,105 @@ cd quickstart
 ./yoda up
 ```
 
-The first build takes about 10 minutes. `./yoda up` returns at once; the provider needs about a
-minute to bootstrap the zone. Follow it with `./yoda logs provider`, and check it with:
+The first build takes about 10 minutes. `./yoda up` waits until every service is healthy (a
+minute or two on the first start, which bootstraps the zone; `./yoda up --no-wait` returns at
+once) and then prints where to go and how to sign in:
 
-```sh
-./yoda compose ps                # db, provider, jobs, portal and davrods become "healthy"
-./yoda admin check --zone
+```text
+Yoda is running. The certificate is self-signed, so the browser warns once per address.
+  Portal:            https://localhost
+  WebDAV:            https://data.localhost  (drive mapping, rclone, Cyberduck, curl)
+  Public WebDAV:     https://public.data.localhost  (anonymous, read-only)
+  iRODS (iCommands): localhost port 1247, zone tempZone
+
+  Sign in as:        rods (administrator)
+  Its password:      cat config/secrets/irods_admin_password
+
+  For a demo with sample users, groups and data: ./yoda demo
 ```
 
-Then open:
+`./yoda info` prints this again at any time.
 
-- <https://localhost>: the portal. Sign in as `rods`; the password is in
-  `config/secrets/irods_admin_password`. On the first visit, Anubis shows its proof-of-work page once.
-- <https://data.localhost>: WebDAV, and <https://public.data.localhost>: anonymous read-only WebDAV.
+### Sign in to the portal
 
-The certificate is self-signed, so the browser warns once per name. Browsers resolve
-`*.localhost` to your own machine. For another host name, run `./yoda init --domain
-yoda.example.org` and point the DNS names `yoda.example.org`, `data.yoda.example.org` and
-`public.data.yoda.example.org` at the host.
+1. Open <https://localhost> and accept the self-signed certificate.
+2. On the first visit, Anubis (the bot protection) shows a proof-of-work page for a few seconds.
+3. Enter the user name `rods`, then the password from `cat config/secrets/irods_admin_password`.
+
+`rods` is the iRODS administrator: it sees the administration pages but is in no research group,
+so the research area starts empty. For something to show, add the demo content below.
+
+Browsers resolve `*.localhost` to your own machine. To reach the stack from other machines, run
+`./yoda init --domain yoda.example.org` (on a fresh `config/`) and point the DNS names
+`yoda.example.org`, `data.yoda.example.org` and `public.data.yoda.example.org` at the host.
 
 If port 443 is taken, set `YODA_HTTPS_PORT=8443` (export it, or prefix both `./yoda init` and
 `./yoda up`) and use `https://localhost:8443`.
 
-To stop the stack, run `./yoda down`. Your data stays in Docker volumes. `./yoda down -v`
-removes the volumes too.
+### When it does not start
+
+- `./yoda up` reports a service as unhealthy: `./yoda logs provider` shows each startup step
+  (`[yoda-provider] ...`), and `./yoda admin check --zone` reports the configuration, secrets and
+  zone state.
+- `port is already allocated`: another service uses 443 or 1247. Use `YODA_HTTPS_PORT` for the
+  first; stop the other iRODS server for the second.
+- The browser shows "502" or "connection refused" right after a start: the portal is still
+  starting; wait until `./yoda up` has returned.
+
+## A demo instance
+
+```sh
+./yoda demo
+```
+
+This adds content for a demonstration. It is idempotent, so you can run it again at any time,
+and it only adds: nothing that exists is changed or removed.
+
+| User | Role in the demo |
+|---|---|
+| `researcher` | member of `research-demo-project` and `research-demo-lab`: uploads data, fills in metadata, submits to the vault |
+| `viewer` | read-only member of `research-demo-project` |
+| `groupmanager` | manager of both research groups: adds and removes members in the group manager |
+| `datamanager` | data manager of the `demo` category (`datamanager-demo`): accepts or rejects vault submissions |
+
+All four have the password in `config/demo_user_password`. `research-demo-project` holds sample
+data, uploaded as `researcher`: a `README.md` and two experiment folders with a CSV of
+measurements, a protocol and, in `experiment-01`, an image. `experiment-01` already has valid
+metadata, so you can submit it right away.
+
+A demo walk-through, best with two browser windows (or a private window) for the two users:
+
+1. **Researcher.** Sign in as `researcher`. Open *Research*, then `research-demo-project`, and
+   browse the files. View `experiment-01/overview.png` from its menu, download a CSV, and upload
+   a file of your own.
+2. **Metadata.** Open `experiment-01` and choose *Metadata*: the form is filled in. Edit a field
+   and save; the form checks it against the group's metadata schema.
+3. **Submit.** On `experiment-01`, choose *Submit*. The folder is now locked for changes.
+4. **Data manager.** Sign in as `datamanager` and open the same folder: *Accept* it (or
+   *Reject* it to show the way back).
+5. **Vault.** Within a minute, the jobs service copies the accepted folder into
+   `vault-demo-project`. Open *Vault* as `researcher` to see the archived copy, its metadata and its
+   provenance. From there the data package can be submitted for publication.
+6. **Groups.** Sign in as `groupmanager`, open *Group Manager* and add `viewer` to
+   `research-demo-lab`, or change a member's role.
+7. **WebDAV.** Mount <https://data.localhost> as a network drive (or use Cyberduck or rclone) as
+   `researcher`: the same folders appear under `research-demo-project`.
+
+Things to know:
+
+- Publication to DataCite and the public landing pages need settings and accounts this quickstart
+  does not have, so the walk-through stops at the vault.
+- With `./yoda init --oidc`, the zone uses PAM instead of native passwords, so the demo users'
+  passwords are not checked the same way and are not tested in that mode. `./yoda demo` then also adds the OIDC test
+  user `researcher@yoda.test` to `research-demo-project`. Sign in with that user for the demo
+  (password in `config/secrets/oidc_test_user_password`).
+- To start over with an empty zone: `./yoda down -v`, then `./yoda up` and `./yoda demo`. The
+  `-v` removes all data in the stack.
+
+### Stop and remove
+
+`./yoda down` stops the stack; your data stays in Docker volumes and is there again after the
+next `./yoda up`. `./yoda down -v` removes the volumes too, and with them all data.
 
 ## Development mode
 
@@ -179,7 +249,7 @@ to run under Docker Desktop, but this guide's steps are not verified there:
 
   ```sh
   xcode-select --install                 # git and make
-  brew install bash coreutils            # bash 5; sha256sum for build/install-nfpm.sh
+  brew install bash coreutils            # bash 5; sha256sum for build/build-packages.sh
   ```
 
   Open a new terminal and check that `bash --version` reports 5.x.
@@ -191,8 +261,6 @@ to run under Docker Desktop, but this guide's steps are not verified there:
 
   Without it, the package build and the image build use arm64 base images, and the image build
   fails on the x86_64-only iRODS packages.
-- `build/install-nfpm.sh` installs the Linux nFPM on purpose: it runs inside the build container.
-  So `nfpm --version` fails on the Mac itself; that is expected.
 - Keep the repository under your home directory, which Docker Desktop shares with containers by
   default.
 

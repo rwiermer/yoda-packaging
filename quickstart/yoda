@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
 # ./yoda init [--domain portal.example.org] [--oidc]   create config/, secrets and certificates
 #                                             --oidc: sign-in with a test OIDC provider (Keycloak)
-# ./yoda up | down | logs | admin <args>        thin wrappers around docker compose
+# ./yoda up [--no-wait] | down | logs | admin <args>   thin wrappers around docker compose; up waits
+#                                             until the stack is healthy and prints how to sign in
+# ./yoda info                                   print the URLs, users and where the passwords are
+# ./yoda demo                                   add demo users, groups and sample data (docs/quickstart.md)
 # ./yoda compose <args>                         docker compose with this stack's files (dev mode too)
 # ./yoda dev up|sync|test|debugpy|off           run local source trees in the stack (docs/development.md)
 set -euo pipefail
@@ -13,6 +16,40 @@ if [ -f config/dev.env ]; then set -a; . config/dev.env; set +a; fi
 VERSION="${YODA_VERSION:-2.1.4}"
 IMG="${YODA_REGISTRY:-}yoda-provider:$VERSION"
 cmd="${1:-help}"; shift || true
+
+need_config() { [ -e config/yoda.yml ] || { echo "no config/ yet: run ./yoda init first"; exit 1; }; }
+url() { awk -v k="$1:" '/^urls:/{u=1; next} /^[^ #]/{u=0} u && $1==k {print $2; exit}' config/yoda.yml; }
+# Where to go once the stack runs. The port comes from the running edge, so it is right whatever
+# YODA_HTTPS_PORT was when the stack started.
+info() {
+  local port sfx="" st
+  port="$(docker compose port edge 443 2>/dev/null | sed 's/.*://')"
+  if [ -z "$port" ]; then echo "The stack is not running: ./yoda up"; return 1; fi
+  [ "$port" = 443 ] || sfx=":$port"
+  st="$(docker compose ps --format '{{.Service}} {{.Health}}' 2>/dev/null | grep -E '^(db|provider|jobs|portal|davrods) ' | grep -v ' healthy$' || true)"
+  echo
+  if [ -n "$st" ]; then echo "Still starting: $(echo "$st" | awk '{print $1}' | xargs). Follow with: ./yoda logs provider"; echo; fi
+  echo "Yoda is running. The certificate is self-signed, so the browser warns once per address."
+  echo "  Portal:            https://$(url portal)$sfx"
+  echo "  WebDAV:            https://$(url davrods)$sfx  (drive mapping, rclone, Cyberduck, curl)"
+  echo "  Public WebDAV:     https://$(url davrods_anonymous)$sfx  (anonymous, read-only)"
+  echo "  iRODS (iCommands): $(url portal) port 1247, zone $(awk '/^zone:/{z=1; next} z && $1=="name:" {print $2; exit}' config/yoda.yml)"
+  echo
+  echo "  Sign in as:        rods (administrator)"
+  echo "  Its password:      cat config/secrets/irods_admin_password"
+  if [ -d config/oidc ]; then
+    echo "  OIDC test user:    researcher@yoda.test, password: cat config/secrets/oidc_test_user_password"
+  fi
+  if [ -e config/demo_user_password ]; then
+    echo "  Demo users:        researcher, viewer, groupmanager, datamanager (./yoda demo)"
+    echo "  Their password:    cat config/demo_user_password"
+  else
+    echo
+    echo "  For a demo with sample users, groups and data: ./yoda demo"
+  fi
+  echo
+  echo "Status: ./yoda compose ps   Logs: ./yoda logs   Health check: ./yoda admin check --zone"
+}
 
 case "$cmd" in
 init)
@@ -67,12 +104,28 @@ init)
   echo "Admin password (iRODS user rods): config/secrets/irods_admin_password"
   ;;
 up)
-  url() { awk -v k="$1:" '/^urls:/{u=1; next} /^[^ #]/{u=0} u && $1==k {print $2; exit}' config/yoda.yml; }
+  need_config
+  wait=(--wait --wait-timeout 600)
+  args=(); for a in "$@"; do if [ "$a" = --no-wait ]; then wait=(); else args+=("$a"); fi; done
   export YODA_PORTAL_FQDN="$(url portal)" YODA_DAVRODS_FQDN="$(url davrods)" YODA_DAVRODS_ANONYMOUS_FQDN="$(url davrods_anonymous)"
   prof=(); [ -d config/oidc ] && prof=(--profile oidc)
   # The portal always mounts this secret; it stays empty without OIDC.
   [ -e config/secrets/oidc_client_secret ] || install -m 0600 /dev/null config/secrets/oidc_client_secret
-  docker compose "${prof[@]}" up -d "$@" ;;
+  if [ ${#wait[@]} -gt 0 ]; then echo "Starting Yoda. The first start bootstraps the zone and takes a minute or two."; fi
+  docker compose ${prof[@]+"${prof[@]}"} up -d ${wait[@]+"${wait[@]}"} ${args[@]+"${args[@]}"}
+  info ;;
+info) need_config; info ;;
+demo)
+  # Sample users, groups and data for a demonstration. Idempotent: run it again at any time.
+  need_config
+  [ -n "$(docker compose ps -q provider 2>/dev/null)" ] || { echo "The stack is not running: ./yoda up"; exit 1; }
+  if [ ! -e config/demo_user_password ]; then
+    ( umask 077; head -c 48 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 16 > config/demo_user_password )
+  fi
+  oidc_user=; [ -d config/oidc ] && oidc_user=researcher@yoda.test
+  docker compose exec -T -u irods -e DEMO_PW="$(cat config/demo_user_password)" -e OIDC_USER="$oidc_user" \
+    provider bash -s < demo/seed.sh
+  info ;;
 down)  docker compose --profile oidc down "$@" ;;
 logs)  docker compose logs -f "$@" ;;
 admin) docker compose exec -u irods provider yoda-admin "$@" ;;
@@ -164,5 +217,5 @@ ENV
     exec "$self" up "$@" ;;
   *) echo "usage: ./yoda dev up [--ruleset DIR] [--portal DIR] | sync | test [unit|ruleset|portal|integration <pattern>] | debugpy | off"; exit 2 ;;
   esac ;;
-*) sed -n '2,6p' "$self"; exit 2 ;;
+*) sed -n '2,/^set -euo/{/^#/p;}' "$self"; exit 2 ;;
 esac
