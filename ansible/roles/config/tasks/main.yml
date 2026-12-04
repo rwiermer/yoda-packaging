@@ -1,0 +1,67 @@
+- name: yoda-admin
+  ansible.builtin.package: {name: yoda-admin, state: present}
+
+- name: Directories
+  ansible.builtin.file: {path: "{{ item.path }}", state: directory, mode: "{{ item.mode }}"}
+  loop:
+    - {path: /etc/yoda/yoda.d, mode: "0755"}
+    - {path: /etc/yoda/secrets, mode: "0711"}   # services traverse it to their own secret (as the packages set)
+    - {path: /etc/yoda/tls, mode: "0755"}
+
+- name: yoda.yml
+  ansible.builtin.copy:
+    dest: /etc/yoda/yoda.yml
+    content: "{{ {'version': 1} | combine(yoda_config) | to_nice_yaml(indent=2, sort_keys=false) }}"
+    mode: "0644"
+  notify: yoda render
+
+- name: Drop-ins
+  ansible.builtin.copy:
+    dest: "/etc/yoda/yoda.d/{{ item.key }}.yml"
+    content: "{{ item.value | to_nice_yaml(indent=2, sort_keys=false) }}"
+    mode: "0644"
+  loop: "{{ yoda_config_dropins | dict2items }}"
+  loop_control: {label: "{{ item.key }}"}
+  notify: yoda render
+
+- name: Look up the iRODS service group (exists once the provider is installed)
+  ansible.builtin.getent: {database: group, key: irods, fail_key: false}
+
+- name: Secrets from the inventory
+  ansible.builtin.copy:
+    dest: "/etc/yoda/secrets/{{ item.key }}"
+    content: "{{ item.value }}\n"
+    mode: "{{ '0640' if _svc else '0600' }}"
+    group: "{{ 'irods' if _svc else 'root' }}"
+  vars:
+    _svc: "{{ item.key in yoda_service_secrets and (ansible_facts.getent_group.irods | default(none)) is not none }}"
+  loop: "{{ yoda_secrets | dict2items }}"
+  loop_control: {label: "{{ item.key }}"}
+  no_log: true
+  notify: yoda render
+
+- name: Generate the secrets that are still missing
+  ansible.builtin.command: yoda-admin secrets init
+  register: _secrets_init
+  changed_when: "'nothing (all present)' not in _secrets_init.stdout"
+
+- name: Secrets the iRODS service account reads
+  ansible.builtin.file:
+    path: "/etc/yoda/secrets/{{ item }}"
+    group: irods
+    mode: "0640"
+  loop: "{{ yoda_service_secrets }}"
+  when: (ansible_facts.getent_group.irods | default(none)) is not none
+
+- name: TLS files
+  ansible.builtin.copy:
+    dest: "/etc/yoda/tls/{{ item.key }}"
+    content: "{{ item.value }}"
+    mode: "{{ '0600' if item.key.endswith('.key') else '0644' }}"
+  loop: "{{ yoda_tls | dict2items }}"
+  loop_control: {label: "{{ item.key }}"}
+  no_log: "{{ item.key.endswith('.key') }}"
+
+- name: Validate the configuration (fails the play before anything restarts)
+  ansible.builtin.command: yoda-admin config validate
+  changed_when: false

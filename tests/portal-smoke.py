@@ -3,7 +3,7 @@
 import re, sys, json, requests, urllib3
 urllib3.disable_warnings()
 base = sys.argv[1]; pw = open(sys.argv[2]).read().strip()
-s = requests.Session(); s.verify = False
+s = requests.Session(); s.verify = False; s.trust_env = False  # no proxy or CA bundle from the environment
 def tok(r): return re.search(r'csrf_token[^>]*value="([^"]+)"', r.text).group(1)
 def post(path, data):
     return s.post(base + path, data=data, headers={"Referer": base + path})

@@ -66,6 +66,8 @@ def catalogue(full: Dict[str, Any]) -> List[Dict[str, Any]]:
         ("sram-external-users-sync", "12 * * * *", _rule("sram/sram-external-users-sram-sync.r"), f["sram"]),
         ("sram-sync", "42 * * * *", _rule("sram/sram-sync.r"), f["sram"]),
         ("deaccession-deletion", "30 23 * * *", _rule("pending-deaccession-deletion.r"), True),
+        # From roles/irods_icat: remove unused metadata entries.
+        ("remove-unused-metadata", "0 20 * * *", ["iadmin", "rum"], jb["rum"]),
     ]
     return [{"name": n, "cron": c, "command": cmd, "enabled": e} for n, c, cmd, e in jobs]
 

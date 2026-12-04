@@ -11,6 +11,8 @@ log "validating and rendering /etc/yoda/yoda.yml"
 yoda-admin config validate
 yoda-admin config render --component ruleset
 chown irods:irods /etc/yoda/generated/ruleset/rules_uu.cfg
+# The `irods` PAM service for zone.auth_scheme pam_password (OIDC, data access tokens).
+yoda-admin config render --component pam
 
 # The TLS key is mounted root-only; iRODS runs as irods and needs its own copy.
 install -d -o irods -g irods -m 0700 /etc/irods/tls
@@ -71,7 +73,13 @@ chown irods:irods /var/lib/irods/.odbc.ini
   done
 else
   log "empty catalog: running setup_irods.py (first start of this zone)"
-  python3 /var/lib/irods/scripts/setup_irods.py --json_configuration_file=/etc/irods/setup_provider.json
+  # Its last step, a put/get test right after a server restart, can race that restart; the
+  # setup is complete by then, and the iinit loop below checks the server.
+  if ! python3 /var/lib/irods/scripts/setup_irods.py --json_configuration_file=/etc/irods/setup_provider.json 2>/tmp/setup.err; then
+    cat /tmp/setup.err >&2
+    grep -q "Post-install test failed" /tmp/setup.err || exit 1
+    log "setup_irods.py: only the post-install test failed; continuing"
+  fi
   # setup_irods.py starts the server; stop it, the entrypoint runs it in the foreground below.
   su irods -s /bin/bash -c "irodsServer --help" >/dev/null 2>&1 || true
   pkill -u irods irodsServer || true; sleep 3
@@ -99,7 +107,12 @@ unset ADMIN_PW PGPASSWORD
 
 if [ "${YODA_ZONE_UPGRADE:-1}" = 1 ]; then
   log "yoda-admin zone upgrade"
-  if su irods -s /bin/bash -c "yoda-admin zone upgrade --wait 120"; then touch "$READY"
+  # The secrets are root-only; the zone upgrade (as irods) gets the one it needs, systemd-style.
+  CRED=/run/yoda-credentials; install -d -o irods -g irods -m 0700 "$CRED"
+  for f in token_database_password; do
+    if [ -f "/etc/yoda/secrets/$f" ]; then install -o irods -g irods -m 0400 "/etc/yoda/secrets/$f" "$CRED/"; fi
+  done
+  if su irods -s /bin/bash -c "CREDENTIALS_DIRECTORY=$CRED yoda-admin zone upgrade --wait 120"; then touch "$READY"
   else log "zone upgrade failed; see above (the server keeps running, the container reports unhealthy)"; fi
 else
   touch "$READY"

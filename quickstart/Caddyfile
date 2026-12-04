@@ -1,15 +1,59 @@
 # Reference TLS edge for the quickstart. `tls internal` issues a local certificate;
-# for a public host, delete that line and Caddy obtains one from Let's Encrypt.
-{$YODA_PORTAL_FQDN} {
+# for a public host, delete those lines and Caddy obtains certificates from Let's Encrypt.
+(tls_edge) {
 	tls internal
 	header Strict-Transport-Security "max-age=31536000"
 	request_body {
 		max_size 0
 	}
-	reverse_proxy portal:8080 {
+}
+
+# Anubis needs the client address and protocol details for its checks.
+(anubis) {
+	header_up X-Real-Ip {remote_host}
+	header_up X-Http-Version {http.request.proto}
+	header_up X-Tls-Version {http.request.tls.version}
+}
+
+# The portal, behind Anubis.
+{$YODA_PORTAL_FQDN} {
+	import tls_edge
+	reverse_proxy anubis-portal:8923 {
+		import anubis
 		transport http {
 			read_timeout 10m
 			write_timeout 10m
 		}
 	}
+}
+
+# WebDAV (DavRODS): uploads of any size and transfers that take hours.
+{$YODA_DAVRODS_FQDN} {
+	import tls_edge
+	reverse_proxy davrods:8080 {
+		flush_interval -1
+		transport http {
+			read_timeout 24h
+			write_timeout 24h
+		}
+	}
+}
+
+# Anonymous read-only WebDAV for published data, behind Anubis.
+{$YODA_DAVRODS_ANONYMOUS_FQDN} {
+	import tls_edge
+	reverse_proxy anubis-davrods:8923 {
+		import anubis
+		flush_interval -1
+		transport http {
+			read_timeout 24h
+			write_timeout 24h
+		}
+	}
+}
+
+# Test identity provider (./yoda init --oidc). Unused otherwise.
+{$YODA_IDP_FQDN:idp.localhost} {
+	import tls_edge
+	reverse_proxy keycloak:8080
 }

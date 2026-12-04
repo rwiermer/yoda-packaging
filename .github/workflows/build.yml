@@ -21,8 +21,9 @@ jobs:
           python-version: ${{ matrix.python }}
       - run: pip install -q pytest pyyaml
       - run: python -m pytest -q yoda-admin/tests
+      - run: python tests/check-versions.py
       - name: Lint shell
-        run: bash -n build/*.sh tests/*.sh images/provider/entrypoint.sh quickstart/yoda pkg/*/*.sh
+        run: bash -n build/*.sh tests/*.sh tests/ansible/*.sh images/provider/entrypoint.sh quickstart/yoda pkg/*/*.sh
 
   testkey:
     # A throwaway signing key, so pull requests exercise the signing and repository path too.
@@ -86,9 +87,35 @@ jobs:
         run: build/make-repo.sh "$RUNNER_TEMP/repo" dist
       - name: Install from it, refuse tampered metadata
         run: tests/test-repo.sh "$RUNNER_TEMP/repo"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: repository
+          path: ${{ runner.temp }}/repo/
+          retention-days: 3
+
+  ansible:
+    # The VM flavor: the yoda.deploy collection on a clean systemd host, from the signed repository.
+    needs: repository
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [noble, el9]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: repository
+          path: ${{ runner.temp }}/repo
+      - name: Single-host install, checks and an idempotent second run
+        run: tests/test-ansible.sh ${{ matrix.target }} "$RUNNER_TEMP/repo"
 
   quickstart:
     needs: packages
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [default, oidc]    # oidc: Keycloak test IdP, PAM in iRODS, data access tokens
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -100,11 +127,11 @@ jobs:
         run: build/build-images.sh
       - name: Scan images (report only; the release workflow gates on fixable criticals)
         run: |
-          for img in provider portal; do
+          for img in provider portal davrods; do
             docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy:0.77.0 image \
               --quiet --severity HIGH,CRITICAL --ignore-unfixed --ignorefile /dev/null "yoda-$img:$(. ./versions.env; echo "$YODA_VERSION")" || true
           done
       - name: Install test client deps
         run: sudo apt-get install -y -qq python3-requests
       - name: Quickstart end-to-end test
-        run: sudo env PATH="$PATH" tests/test-quickstart.sh
+        run: sudo env PATH="$PATH" tests/test-quickstart.sh ${{ matrix.mode == 'oidc' && '--oidc' || '' }}

@@ -22,4 +22,6 @@ done
 sed -i -e "s/^YODA_VERSION=.*/YODA_VERSION=${TAG#v}/" -e "s/^YODA_PKG_RELEASE=.*/YODA_PKG_RELEASE=1/" \
   -e "s/^YODA_RULESET_REF=.*/YODA_RULESET_REF=$TAG/" -e "s/^YODA_PORTAL_REF=.*/YODA_PORTAL_REF=$TAG/" \
   -e "s/^YODA_ANSIBLE_REF=.*/YODA_ANSIBLE_REF=$TAG/" "$HERE/versions.env"
+sed -i "s/^version: .*/version: ${TAG#v}/" "$HERE/ansible/galaxy.yml"
+sed -i -E "s/(YODA_VERSION:-)[0-9.]+/\1${TAG#v}/" "$HERE/quickstart/compose.yml" "$HERE/quickstart/yoda"
 echo "pinned $TAG. Check the iRODS and plugin versions in versions.env against the upstream release notes, then run the tests."

@@ -1,0 +1,2 @@
+# DavRODS listens on davrods.listen / davrods.anonymous_listen (yoda.yml) for your TLS proxy.
+yoda_irods_version: 5.0.2

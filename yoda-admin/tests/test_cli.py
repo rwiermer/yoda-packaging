@@ -25,6 +25,24 @@ def test_import_ansible_converts_and_reports(tmp_path, capsys):
     assert "postgresql_version" in out and "irods_icat_fqdn (Jinja expression)" in out
 
 
+def test_import_ansible_oidc_and_secret_names(tmp_path, capsys):
+    gv = tmp_path / "group_vars.yml"
+    gv.write_text(yaml.safe_dump({
+        "oidc_active": True, "oidc_client_id": "yoda", "oidc_domains": ["*.uu.nl"],
+        "oidc_userinfo_uri": "https://idp/userinfo", "oidc_req_exp": True, "oidc_client_secret": "s",
+        "irods_password": "p", "irods_database_password": "d",
+    }))
+    assert cli.import_ansible(str(gv)) == 0
+    out = capsys.readouterr().out
+    doc = yaml.safe_load(out)
+    assert doc["portal"]["oidc"] == {"client_id": "yoda", "domains": ["*.uu.nl"], "userinfo_uri": "https://idp/userinfo"}
+    assert "irods_password -> irods_admin_password" in out and "irods_database_password -> icat_db_password" in out
+    assert "oidc_req_exp" in out.split("not converted")[1]     # fixed in the packaged flask.cfg
+    import tempfile
+    from yoda_admin import config as cfgmod
+    assert cfgmod.validate(doc, None) == []
+
+
 def test_every_ansible_mapping_targets_a_schema_key():
     from yoda_admin import config as cfgmod
     for var, (sec, key) in cli.ANSIBLE_MAP.items():

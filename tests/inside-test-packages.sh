@@ -81,17 +81,88 @@ code2=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/assets/img/
 echo "info: static probes /static -> $code, /assets -> $code2"
 kill %1 2>/dev/null || true; sleep 1
 
+echo "== yoda-davrods with the upstream DavRODS package (needs the iRODS repository for irods-runtime)"
+if [ "$TARGET" = noble ]; then
+  if [ -f /build/ca.crt ]; then cp /build/ca.crt /tmp/ca.crt; chmod 644 /tmp/ca.crt; echo 'Acquire::https::CAInfo "/tmp/ca.crt";' > /etc/apt/apt.conf.d/99ca; fi
+  apt-get install -y -qq gnupg >/dev/null 2>&1
+  curl -fsSL $( [ -f /tmp/ca.crt ] && echo --cacert /tmp/ca.crt ) https://packages.irods.org/irods-signing-key.asc \
+    | gpg --dearmor > /usr/share/keyrings/irods.gpg
+  echo "deb [arch=amd64 signed-by=/usr/share/keyrings/irods.gpg] https://packages.irods.org/apt/ noble main" > /etc/apt/sources.list.d/irods.list
+  apt-get update -qq >/dev/null
+  apt-get install -y -qq irods-runtime=5.0.2-0~noble /dist/davrods-*.deb /dist/yoda-davrods_*.deb >/tmp/dav.log 2>&1 \
+    || { tail -20 /tmp/dav.log; fail "install yoda-davrods"; }
+else
+  dnf -q -y install epel-release >/dev/null   # irods-runtime needs fmt and spdlog from EPEL
+  rpm --import https://packages.irods.org/irods-signing-key.asc
+  curl -fsSL -o /etc/yum.repos.d/renci-irods.yum.repo https://packages.irods.org/renci-irods.yum.repo
+  dnf -q -y install irods-runtime-5.0.2 /dist/davrods-*.rpm /dist/yoda-davrods-*.rpm >/tmp/dav.log 2>&1 \
+    || { tail -20 /tmp/dav.log; fail "install yoda-davrods"; }
+fi
+pass "yoda-davrods installed with davrods and irods-runtime"
+[ -f /etc/yoda/generated/davrods/httpd.conf ] && [ -f /etc/yoda/generated/davrods/head.html ] \
+  && [ -f /var/lib/yoda/davrods/lockdb_locallock ] && pass "postinst rendered httpd.conf and HTML, created the lock database"
+grep -q 'href="https://portal.yoda.test/' /etc/yoda/generated/davrods/head.html && pass "DavRODS HTML points at the portal URL"
+su -s /bin/sh yoda-davrods -c "YODA_DAVRODS_RUN_DIR=/tmp/davrods-run yoda-admin davrods run" >/tmp/davrods.log 2>&1 &
+for i in $(seq 1 30); do
+  hdr=$(curl -s -o /dev/null -D - http://127.0.0.1:8081/ || true)
+  echo "$hdr" | grep -q "^HTTP/1.1 401" && break; sleep 1
+done
+echo "$hdr" | grep -q '^HTTP/1.1 401' && echo "$hdr" | grep -qi 'WWW-Authenticate: Basic realm="DAV"' \
+  && pass "DavRODS runs as yoda-davrods and asks for iRODS credentials (HTTP 401, realm DAV)" \
+  || { cat /tmp/davrods.log; fail "DavRODS did not answer"; }
+kill %2 2>/dev/null || pkill -f "davrods/httpd.conf" || true; sleep 1
+
+echo "== yoda-pam: the provider's PAM stack signs in an OIDC user through pam_python3"
+if [ "$TARGET" = noble ]; then
+  apt-get install -y -qq pamtester /dist/yoda-pam_*.deb >/tmp/pam.log 2>&1 || { tail -20 /tmp/pam.log; fail "install yoda-pam"; }
+else
+  dnf -q -y install pamtester /dist/yoda-pam-*.rpm >/tmp/pam.log 2>&1 || { tail -20 /tmp/pam.log; fail "install yoda-pam"; }
+fi
+[ -f /etc/pam.d/irods ] && [ -f /etc/yoda/generated/pam/pam.json ] && ! grep -q pam_python3 /etc/pam.d/irods \
+  && pass "postinst rendered /etc/pam.d/irods (unix only without OIDC or tokens)"
+ldd /usr/lib/yoda/pam/pam_python3.so | grep -q "not found" && fail "pam_python3.so has missing libraries"
+# A stand-in identity provider: userinfo answers for one access token only.
+cat > /tmp/userinfo.py <<'PY'
+import http.server, json
+class H(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        ok = self.headers.get("Authorization") == "Bearer good-token"
+        self.send_response(200 if ok else 401); self.end_headers()
+        if ok: self.wfile.write(json.dumps({"sub": "sub-1", "email": "Alice@Example.org"}).encode())
+    def log_message(self, *a): pass
+http.server.HTTPServer(("127.0.0.1", 9999), H).serve_forever()
+PY
+python3 /tmp/userinfo.py & sleep 1
+cat > /etc/yoda/yoda.d/30-oidc.yml <<'YML'
+portal:
+  oidc: {client_id: yoda, userinfo_uri: "http://127.0.0.1:9999/userinfo", auth_base_uri: "http://127.0.0.1:9999/auth"}
+features: {tokens: true}
+YML
+yoda-admin config render --component pam >/dev/null
+grep -q "/usr/lib/yoda/pam/oidc.py" /etc/pam.d/irods && grep -q token-auth.py /etc/pam.d/irods && pass "OIDC and token modules enabled in /etc/pam.d/irods"
+python3 /usr/lib/yoda/pam/token-auth.py && python3 /usr/lib/yoda/pam/oidc.py && pass "PAM modules load their settings and the vendored sqlcipher3"
+echo "++oidc_token++sub-1end_subgood-token" | pamtester irods alice@example.org authenticate >/tmp/pt.log 2>&1 \
+  && pass "PAM accepts a valid OIDC access token for its user" || { cat /tmp/pt.log; fail "OIDC token rejected"; }
+if echo "++oidc_token++sub-1end_subbad-token" | pamtester irods alice@example.org authenticate >/dev/null 2>&1 \
+  || echo "++oidc_token++sub-1end_subgood-token" | pamtester irods bob@example.org authenticate >/dev/null 2>&1; then
+  fail "PAM accepted a bad token or another user's token"
+fi
+pass "PAM refuses a bad token and another user's token"
+kill %% 2>/dev/null || true
+rm /etc/yoda/yoda.d/30-oidc.yml
+
 echo "== jobs"
 yoda-admin jobs list | grep -q "copy-to-vault" && pass "job catalogue ($(yoda-admin jobs list | grep -c ' on$') enabled)"
 
 echo "== reinstall is idempotent, remove keeps configuration and secrets"
 if [ "$TARGET" = noble ]; then
   apt-get install -y -qq --reinstall /dist/yoda-admin_*.deb /dist/yoda-ruleset_*.deb /dist/yoda-portal_*.deb >/dev/null 2>&1
-  apt-get remove -y -qq yoda-portal yoda-ruleset yoda-admin >/dev/null 2>&1
+  apt-get remove -y -qq yoda-pam yoda-davrods yoda-portal yoda-ruleset yoda-admin >/dev/null 2>&1
 else
   dnf -q -y reinstall /dist/yoda-admin-*.rpm /dist/yoda-ruleset-*.rpm /dist/yoda-portal-*.rpm >/dev/null 2>&1
-  dnf -q -y remove yoda-portal yoda-ruleset yoda-admin >/dev/null 2>&1
+  dnf -q -y remove yoda-pam yoda-davrods yoda-portal yoda-ruleset yoda-admin >/dev/null 2>&1
 fi
+[ ! -e /etc/pam.d/irods ] || fail "yoda-pam left /etc/pam.d/irods behind"
 [ -f /etc/yoda/yoda.d/10-site.yml ] && [ -f /etc/yoda/secrets/flask_secret_key ] && [ ! -e /usr/share/yoda/portal/app.py ] \
   && pass "removed code, kept /etc/yoda configuration and secrets"
 echo "ALL PASSED ($TARGET)"

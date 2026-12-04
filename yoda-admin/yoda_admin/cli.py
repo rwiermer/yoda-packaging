@@ -9,16 +9,16 @@ from typing import Any, Dict, List
 
 import yaml
 
-from . import __version__, check, jobs, paths, portal, render, secrets, zone
+from . import __version__, check, davrods, jobs, paths, portal, render, secrets, zone
 from . import config as cfgmod
 
 
 def installed_components() -> List[str]:
-    return [c for c in ("ruleset", "portal") if os.path.exists(paths.p(f"/usr/share/yoda/{c}/VERSION"))]
+    return [c for c in ("ruleset", "portal", "davrods", "pam") if os.path.exists(paths.p(f"/usr/share/yoda/{c}/VERSION"))]
 
 
 def release_version() -> str:
-    for c in ("ruleset", "portal", "admin"):
+    for c in ("ruleset", "portal", "davrods", "pam", "admin"):
         f = paths.p(f"/usr/share/yoda/{c}/VERSION")
         if os.path.exists(f):
             with open(f) as fh:
@@ -41,6 +41,7 @@ def _load(args) -> Dict[str, Any]:
 ANSIBLE_MAP = {
     "yoda_environment": (None, "environment"),
     "irods_zone": ("zone", "name"),
+    "irods_anonymous_account_permit_addresses": ("davrods", "anonymous_client_addresses"),
     "irods_icat_fqdn": ("zone", "host"),
     "irods_icat_port": ("zone", "port"),
     "irods_default_resc": ("zone", "default_resource"),
@@ -49,6 +50,12 @@ ANSIBLE_MAP = {
     "resource_vault": ("zone", "vault_resource"),
     "irods_authentication_scheme": ("zone", "auth_scheme"),
     "irods_ssl_verify_server": ("zone", "ssl_verify_server"),
+    "pam_password_min_time": ("zone", "pam_password_min_time"),
+    "pam_fail_delay": ("zone", "pam_fail_delay"),
+    "yoda_davrods_authentication_scheme": ("davrods", "auth_scheme"),
+    "yoda_davrods_authentication_ttl_hours": ("davrods", "auth_ttl_hours"),
+    "yoda_davrods_logo_link": ("davrods", "logo_link"),
+    "irods_rum_job_enabled": ("jobs", "rum"),
     "yoda_portal_fqdn": ("urls", "portal"),
     "yoda_davrods_fqdn": ("urls", "davrods"),
     "yoda_davrods_anonymous_fqdn": ("urls", "davrods_anonymous"),
@@ -74,6 +81,8 @@ ANSIBLE_MAP = {
     "yoda_portal_wsgi_daemon_threads": ("portal", "threads"),
     "portal_session_cookie_samesite": ("portal", "session_cookie_samesite"),
     "token_lifetime": ("portal", "token_lifetime"),
+    "token_length": ("portal", "token_length"),
+    "token_expiration_notification": ("portal", "token_expiration_notification"),
     "datarequest_help_contact_name": ("portal", "datarequest_help_contact_name"),
     "datarequest_help_contact_email": ("portal", "datarequest_help_contact_email"),
     "yoda_portal_upload_part_files": ("portal", "upload_part_files"),
@@ -98,7 +107,13 @@ ANSIBLE_MAP = {
     "async_revision_delay_time": ("ruleset", "async_revision_delay_time"),
 }
 ANSIBLE_SECRETS = {"smtp_password", "datacite_password", "eus_api_secret", "sram_api_key",
-                   "token_database_password", "oidc_client_secret"}
+                   "token_database_password", "oidc_client_secret", "sram_oidc_client_secret",
+                   "irods_password", "irods_database_password"}
+# Ansible names of secrets that are called differently in /etc/yoda/secrets.
+ANSIBLE_SECRET_RENAMES = {"irods_password": "irods_admin_password", "irods_database_password": "icat_db_password"}
+# oidc_<key> group_vars -> portal.oidc.<key> (when oidc_active is true).
+ANSIBLE_OIDC_KEYS = ["client_id", "domains", "always_redirect", "callback_uri", "auth_base_uri", "token_uri",
+                     "userinfo_uri", "jwks_uri", "jwt_issuer", "scopes", "acr_values", "email_field", "login_hint"]
 
 
 def import_ansible(path: str) -> int:
@@ -106,12 +121,18 @@ def import_ansible(path: str) -> int:
         src = yaml.safe_load(fh) or {}
     out: Dict[str, Any] = {"version": cfgmod.CONFIG_VERSION}
     unmapped, secret_names = [], []
+    if src.get("oidc_active") in (True, 1, "true", "yes"):
+        oidc = {key: src[f"oidc_{key}"] for key in ANSIBLE_OIDC_KEYS
+                if f"oidc_{key}" in src and not (isinstance(src[f"oidc_{key}"], str) and "{{" in src[f"oidc_{key}"])}
+        out.setdefault("portal", {})["oidc"] = oidc
     for k, v in src.items():
+        if k == "oidc_active" or (k.startswith("oidc_") and k[5:] in ANSIBLE_OIDC_KEYS):
+            continue
         if isinstance(v, str) and "{{" in v:
             unmapped.append(f"{k} (Jinja expression)")
             continue
         if k in ANSIBLE_SECRETS:
-            secret_names.append(k)
+            secret_names.append(f"{k} -> {ANSIBLE_SECRET_RENAMES[k]}" if k in ANSIBLE_SECRET_RENAMES else k)
             continue
         if k in ANSIBLE_MAP:
             sec, key = ANSIBLE_MAP[k]
@@ -142,7 +163,7 @@ def main(argv: List[str] = None) -> int:
     cs = c.add_subparsers(dest="action", required=True)
     cs.add_parser("validate")
     r = cs.add_parser("render")
-    r.add_argument("--component", action="append", choices=["ruleset", "portal"],
+    r.add_argument("--component", action="append", choices=["ruleset", "portal", "davrods", "pam"],
                    help="default: the installed components")
     cs.add_parser("show", help="effective configuration with defaults (no secrets)")
     ia = cs.add_parser("import-ansible", help="convert an Ansible group_vars file to yoda.yml")
@@ -175,6 +196,11 @@ def main(argv: List[str] = None) -> int:
     pos = po.add_subparsers(dest="action", required=True)
     pos.add_parser("run")
     pos.add_parser("command", help="print the command `run` would execute")
+
+    dv = sub.add_parser("davrods", help="run DavRODS (systemd unit and container entrypoint)")
+    dvs = dv.add_subparsers(dest="action", required=True)
+    dvs.add_parser("run")
+    dvs.add_parser("command", help="print the command `run` would execute")
 
     ch = sub.add_parser("check", help="conformance and health report")
     ch.add_argument("--zone", action="store_true", help="also query the zone version")
@@ -263,6 +289,16 @@ def main(argv: List[str] = None) -> int:
         if os.access(os.path.join(paths.GENERATED, "portal"), os.W_OK):
             render.render_all(raw, ["portal"], release_version())
         portal.run(full)
+        return 0
+
+    if a.cmd == "davrods":
+        raw = _load(a)
+        if a.action == "command":
+            print(" ".join(davrods.command()))
+            return 0
+        if os.access(davrods.gen_dir(), os.W_OK) or os.access(paths.GENERATED, os.W_OK):
+            render.render_all(raw, ["davrods"], release_version())
+        davrods.run()
         return 0
 
     if a.cmd == "check":

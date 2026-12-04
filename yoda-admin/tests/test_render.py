@@ -142,3 +142,9 @@ def test_link_themes_later_sources_override(root):
     assert render.link_themes(dest) == ["site", "uu", "vu"]
     assert os.readlink(os.path.join(dest, "uu")) == os.path.join(paths.THEME_DIRS[2], "uu")
     assert not os.path.lexists(os.path.join(dest, "removed"))
+
+
+def test_token_settings_reach_the_ruleset(root):
+    cfg = parse_cfg(render.rules_uu_cfg(cfgmod.with_defaults({"features": {"tokens": True}})))
+    assert (cfg["token_length"], cfg["token_lifetime"], cfg["token_expiration_notification"]) == ("32", "72", "24")
+    assert "token_length" not in parse_cfg(render.rules_uu_cfg(cfgmod.with_defaults({})))

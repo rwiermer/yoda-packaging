@@ -2,14 +2,19 @@
 sync steps can be tested for order, idempotency and locking without a server."""
 import subprocess
 
+REAL_RUN = subprocess.run  # captured before any test patches it
+
 
 class FakeIrods:
     def __init__(self, zone="tempZone"):
         self.zone = zone
-        self.colls = {"/", f"/{zone}", f"/{zone}/home"}
+        self.colls = {"/", f"/{zone}", f"/{zone}/home", f"/{zone}/home/public"}
         self.avus = {}          # (coll, attr) -> value
         self.groups = {"public", "rodsadmin"}
         self.acls = set()       # (coll, perm, who)
+        self.users = {"rods"}
+        self.grid = {}
+        self.sq = {"listQueryByAliasLike", "ilsLACollections", "keepThisOne"}
         self.log = []           # every mutating command
 
     def __call__(self, args, stdout=None, stderr=None, text=None, **kw):
@@ -19,7 +24,11 @@ class FakeIrods:
             coll = rest[-1]
             rc = 0 if coll in self.colls else 4
             if "-A" in rest:
-                out = "\n".join(f"g:{w}#{self.zone}:{p}" for c, p, w in self.acls if c == coll)
+                out = "\n".join((f"g:{w}" if w in self.groups else w) + f"#{self.zone}:{p}"
+                                 for c, p, w in self.acls if c == coll)
+            elif rc == 0:
+                out = coll + ":\n" + "\n".join("  C- " + x for x in sorted(self.colls)
+                                                if x.startswith(coll + "/") and x.count("/") == coll.count("/") + 1)
         elif cmd == "imkdir":
             self._mkdir(rest[-1])
             self.log.append(args)
@@ -41,6 +50,24 @@ class FakeIrods:
                 self.log.append(args)
         elif cmd == "iadmin" and rest[0] == "lg":
             out = "\n".join(sorted(self.groups))
+        elif cmd == "iadmin" and rest[0] == "lu":
+            out = "\n".join(f"{u}#{self.zone}" for u in sorted(self.users))
+        elif cmd == "iadmin" and rest[0] == "mkuser":
+            self.users.add(rest[1])
+            self.log.append(args)
+        elif cmd == "iadmin" and rest[0] == "lsql":
+            out = "\n".join(f"{q}\nSELECT ...\n----" for q in sorted(self.sq))
+        elif cmd == "iadmin" and rest[0] == "rsq":
+            self.sq.discard(rest[1])
+            self.log.append(args)
+        elif cmd == "iadmin" and rest[0] == "get_grid_configuration":
+            out = self.grid.get((rest[1], rest[2]), "1")
+        elif cmd == "iadmin" and rest[0] == "set_grid_configuration":
+            self.grid[(rest[1], rest[2])] = rest[3]
+            self.log.append(args)
+        elif cmd == "irmdir":
+            self.colls.discard(rest[-1])
+            self.log.append(args)
         elif cmd == "group-manager-setup.sh":
             self.groups |= {"priv-admin", "priv-group-add", "priv-category-add"}
             self.log.append(args)

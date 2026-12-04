@@ -55,6 +55,7 @@ def ruleset_values(full: Dict[str, Any]) -> Dict[str, Any]:
         "yoda_portal_fqdn": u["portal"],
         "text_file_extensions": full["text_file_extensions"],
         "pregenerated_data_dir": os.path.join(paths.RULESET_VAR, "pregenerated"),
+        "remote_anonymous_access": full["davrods"]["anonymous_client_addresses"],
     }
     if u.get("eus"):
         v["eus_api_fqdn"] = u["eus"]
@@ -65,6 +66,9 @@ def ruleset_values(full: Dict[str, Any]) -> Dict[str, Any]:
         v["enable_inactivity_notification"] = True
     if f["tokens"]:
         v["token_database"] = os.path.join(paths.RULESET_VAR, "accesstokens.db")
+        v["token_length"] = str(full["portal"]["token_length"])
+        v["token_lifetime"] = str(full["portal"]["token_lifetime"])
+        v["token_expiration_notification"] = str(full["portal"]["token_expiration_notification"])
     v.update(full.get("ruleset") or {})
     for name in ("smtp_password", "datacite_password", "eus_api_secret", "sram_api_key",
                  "token_database_password"):
@@ -149,7 +153,8 @@ def flask_cfg(full: Dict[str, Any], version: str) -> str:
     oidc = po.get("oidc") or {}
     out.append(f"OIDC_ENABLED = {r(bool(oidc))}")
     if oidc:
-        cb = f"https://{u['portal']}/user/callback"
+        # Override when the portal is not on port 443 (e.g. the quickstart on a test port).
+        cb = oidc.get("callback_uri") or f"https://{u['portal']}/user/callback"
         scopes = oidc.get("scopes", "openid")
         acr = oidc.get("acr_values", "")
         base = oidc.get("auth_base_uri", "")
@@ -247,7 +252,7 @@ def link_themes(dest: str) -> List[str]:
 
 
 def render_all(raw: Dict[str, Any], components: List[str], version: str) -> List[str]:
-    """Render for the installed components ('ruleset', 'portal'). Returns changed files."""
+    """Render for the installed components ('ruleset', 'portal', 'davrods', 'pam'). Returns changed files."""
     full = cfgmod.with_defaults(raw)
     changed = []
     if "ruleset" in components:
@@ -262,6 +267,22 @@ def render_all(raw: Dict[str, Any], components: List[str], version: str) -> List
             p = os.path.join(paths.GENERATED, "ruleset", "core.re")
             if _write(p, core_re, 0o644):
                 changed.append(p)
+    if "davrods" in components:
+        from . import davrods
+        g = davrods.gen_dir()
+        files = {"httpd.conf": davrods.httpd_conf(full),
+                 "irods_environment.json": davrods.irods_environment(full), **davrods.html(full)}
+        for name, content in files.items():
+            if _write(os.path.join(g, name), content, 0o644):
+                changed.append(os.path.join(g, name))
+    if "pam" in components:
+        from . import pam
+        p = os.path.join(pam.gen_dir(), "pam.json")
+        if _write(p, pam.settings_json(full), 0o644):
+            changed.append(p)
+        p = paths.p(pam.PAM_FILE)
+        if _write(p, pam.pam_irods(full), 0o644):
+            changed.append(p)
     if "portal" in components:
         p = os.path.join(paths.GENERATED, "portal", "flask.cfg")
         if _write(p, flask_cfg(full, version), 0o644):

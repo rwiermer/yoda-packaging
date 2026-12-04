@@ -1,8 +1,8 @@
 # yoda-packaging
 
-The core of [Yoda](https://github.com/UtrechtUniversity/yoda) (ruleset, portal and a
-`yoda-admin` tool) as deb/rpm packages and container images, plus a quickstart reference
-deployment. Upstream Yoda is pulled in at the release pinned in `versions.env` and packaged
+The core of [Yoda](https://github.com/UtrechtUniversity/yoda) (ruleset, portal, DavRODS
+configuration, the provider's PAM stack and a `yoda-admin` tool) as deb/rpm packages and container
+images, an Ansible collection for VMs, and a quickstart reference deployment. Upstream Yoda is pulled in at the release pinned in `versions.env` and packaged
 unchanged ("stock Yoda" on stock iRODS 5); nothing here forks the Yoda code.
 
 This repository runs next to the upstream Ansible playbook for now. It may later replace
@@ -14,11 +14,13 @@ Status: prototype, packaging Yoda v2.1.4 on iRODS 5.0.2. Design: [Yoda as packag
 |---|---|
 | `versions.env` | Pinned upstream refs (ruleset, portal, Ansible) and iRODS/plugin versions |
 | `yoda-admin/` | `yoda-admin` CLI: config (`/etc/yoda/yoda.yml` + `yoda.d/` + `YODA__SECTION__KEY`), secrets, zone migrations, jobs, checks |
-| `pkg/`, `nfpm/` | Package scripts, systemd units and nFPM specs for `yoda-admin`, `yoda-ruleset`, `yoda-portal` |
+| `pkg/`, `nfpm/` | Package scripts, systemd units and nFPM specs for `yoda-admin`, `yoda-ruleset`, `yoda-portal`, `yoda-davrods`, `yoda-pam` (upstream `davrods` is mirrored into the repository) |
 | `build/` | `build-packages.sh noble|el9` (packages into `dist/`, RPMs signed with `YODA_SIGNING_KEY`), `make-repo.sh` (signed apt and dnf repository), `build-images.sh`, `update-upstream.sh` (show or pin the upstream Yoda release) |
-| `images/` | `yoda-provider` (iRODS 5 + ruleset; also the `jobs` role) and `yoda-portal` (non-root, mod_wsgi-express) |
-| `quickstart/` | All-in-one Compose stack: PostgreSQL, provider, jobs, portal, Caddy TLS edge |
-| `tests/` | `test-packages.sh noble|el9`, `test-repo.sh <repo>`, `test-quickstart.sh`; unit tests in `yoda-admin/tests` |
+| `images/` | `yoda-provider` (iRODS 5 + ruleset + PAM stack; also the `jobs` role), `yoda-portal` (non-root, mod_wsgi-express), `yoda-davrods` (non-root, read-only) |
+| `quickstart/` | All-in-one Compose stack: PostgreSQL, provider, jobs, portal, DavRODS, Caddy TLS edge, Anubis; `--oidc` adds a Keycloak test IdP |
+| `ansible/` | Collection `yoda.deploy`: repository, config, database, provider, portal, davrods roles and `single_host` playbook |
+| `docs/` | [releasing.md](docs/releasing.md), [migrating.md](docs/migrating.md) (from the Yoda playbook) |
+| `tests/` | `test-packages.sh noble|el9`, `test-repo.sh <repo>`, `test-quickstart.sh [--oidc]`, `test-ansible.sh noble|el9 <repo>`; unit tests in `yoda-admin/tests` |
 | `.github/workflows/` | `build.yml` (every push and PR), `release.yml` (tags), `upstream.yml` (daily upstream watch) |
 
 ## Quick start
@@ -26,8 +28,9 @@ Status: prototype, packaging Yoda v2.1.4 on iRODS 5.0.2. Design: [Yoda as packag
 ```sh
 build/build-packages.sh noble          # needs docker and nfpm
 build/build-images.sh
-cd quickstart && ./yoda init && ./yoda up
-# https://localhost  (user rods, password in config/secrets/irods_admin_password)
+cd quickstart && ./yoda init && ./yoda up      # ./yoda init --oidc: sign-in with a test IdP
+# https://localhost       portal (user rods, password in config/secrets/irods_admin_password)
+# https://data.localhost  WebDAV; https://public.data.localhost anonymous read-only WebDAV
 ```
 
 Behind a TLS-intercepting proxy set `BUILD_CA_BUNDLE=/path/ca.crt` for both build scripts.
@@ -48,7 +51,7 @@ Suites: noble
 Components: 2.1
 Signed-By: /usr/share/keyrings/yoda.gpg
 SRC
-sudo apt update && sudo apt install yoda-ruleset yoda-portal
+sudo apt update && sudo apt install yoda-ruleset yoda-pam yoda-portal yoda-davrods
 ```
 
 Rocky/Alma/RHEL 9:
@@ -62,10 +65,14 @@ gpgcheck=1
 repo_gpgcheck=1
 gpgkey=REPO/yoda-packaging.asc
 REPO
-sudo dnf install yoda-ruleset yoda-portal
+sudo dnf install yoda-ruleset yoda-pam yoda-portal yoda-davrods
 ```
 
-Images: `ghcr.io/rwiermer/yoda-provider:2.1` and `ghcr.io/rwiermer/yoda-portal:2.1`, signed with
+`yoda-davrods` needs `irods-runtime` from the [iRODS repository](https://packages.irods.org) (and EPEL on
+EL9). On VMs the Ansible collection does all of this: see [ansible/README.md](ansible/README.md)
+(release asset `yoda-deploy-<version>.tar.gz`).
+
+Images: `ghcr.io/rwiermer/yoda-provider:2.1`, `yoda-portal:2.1` and `yoda-davrods:2.1`, signed with
 cosign; verification steps are in [docs/releasing.md](docs/releasing.md).
 
 ## Day-2 commands
@@ -89,7 +96,8 @@ build/update-upstream.sh v2.1.5    # pin a new release, then build and run the t
 Set `YODA_UPSTREAM` in `versions.env` to build from a fork. A daily workflow opens a pull request
 when upstream tags a new release. CI runs the unit tests, builds and tests the packages for Ubuntu
 24.04 and Rocky 9, builds a signed repository and installs from it, and runs the quickstart
-end-to-end test on every push and pull request. Releasing: [docs/releasing.md](docs/releasing.md).
+end-to-end tests (default and OIDC) and the Ansible collection on clean Ubuntu 24.04 and Rocky 9
+hosts on every push and pull request. Releasing: [docs/releasing.md](docs/releasing.md).
 
 ## License
 

@@ -1,0 +1,41 @@
+name: yoda-davrods
+arch: all
+platform: linux
+version: ${YODA_VERSION}
+release: ${YODA_PKG_RELEASE}
+maintainer: yoda-packaging project
+description: |
+  Yoda configuration for DavRODS (WebDAV access to iRODS): its own Apache httpd instance,
+  yoda-davrods.service on ports 8081 (authenticated) and 8082 (anonymous, read-only) behind a
+  TLS reverse proxy. The settings come from /etc/yoda/yoda.yml (section davrods).
+license: GPL-3.0-only
+homepage: https://github.com/UtrechtUniversity/davrods
+overrides:
+  deb:
+    depends:
+      - "yoda-admin (= ${YODA_VERSION}-${YODA_PKG_RELEASE})"
+      - "davrods (= ${DAVRODS_VERSION})"
+      - "apache2-bin"
+      - "media-types"
+  rpm:
+    depends:
+      - "yoda-admin = ${YODA_VERSION}-${YODA_PKG_RELEASE}"
+      - "davrods"
+      - "httpd-core"
+      - "mailcap"
+contents:
+  - src: /build/stage/davrods/usr/share/yoda/davrods
+    dst: /usr/share/yoda/davrods
+    type: tree
+  - src: /build/src/packaging/pkg/davrods/yoda-davrods.service
+    dst: /usr/lib/systemd/system/yoda-davrods.service
+scripts:
+  preinstall: /build/src/packaging/pkg/davrods/preinst.sh
+  postinstall: /build/src/packaging/pkg/davrods/postinst.sh
+  preremove: /build/src/packaging/pkg/davrods/preremove.sh
+
+# RPMs are signed when build-packages.sh gets a key (YODA_SIGNING_KEY); debs are not
+# signed individually, the apt repository metadata is (build/make-repo.sh).
+rpm:
+  signature:
+    key_file: ${YODA_RPM_SIGNING_KEY}

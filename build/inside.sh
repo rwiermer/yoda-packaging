@@ -56,6 +56,31 @@ sed -e '1{/ansible_managed/d}' -e 's/{{ *irods_default_resc *}}/@DEFAULT_RESC@/g
 cp "$S/yoda/roles/irods_genquery/files/genquery.py" "$ST/ruleset/genquery.py"
 if grep -q '{{' "$ST/ruleset/core.re.in"; then echo "core.re.j2 has unhandled template variables" >&2; exit 1; fi
 
+echo "== yoda-davrods (Yoda configuration for DavRODS $DAVRODS_VERSION)"
+D="$ST/davrods/usr/share/yoda/davrods"
+mkdir -p "$D"
+for f in head header footer; do
+  sed -e '1{/ansible_managed/d}' "$S/yoda/roles/yoda_davrods/templates/$f.html.j2" > "$D/$f.html.in"
+done
+if grep -h -o '{{[^}]*}}' "$D"/*.html.in | grep -v -E 'yoda_portal_fqdn|yoda_davrods_logo_link'; then
+  echo "DavRODS HTML templates have unhandled variables" >&2; exit 1
+fi
+python3 "$P/build/lockdb-from-hexdump.py" "$S/yoda/roles/yoda_davrods/defaults/main.yml" "$D/lockdb_empty"
+echo "$VER" > "$D/VERSION"
+
+echo "== yoda-pam (PAM stack of the iRODS provider: OIDC, data access tokens, external users)"
+M="$ST/pam/usr/lib/yoda/pam"
+mkdir -p "$M"
+python3 "$P/build/pam-from-templates.py" "$S/yoda/roles/irods_icat/templates" "$M"
+for f in "$M"/*.py; do python3 -m py_compile "$f"; done
+find "$M" -name __pycache__ -type d -prune -exec rm -rf {} +
+chmod 0755 "$M/external-auth.py"
+# Yoda's prebuilt pam_python3 module (roles/pam_python), for this distribution's Python.
+if [ "$TARGET" = noble ]; then pp=Debian; else pp=RedHat; fi
+install -m 0755 "$S/yoda/roles/pam_python/files/$pp/pam_python3.so" "$M/pam_python3.so"
+mkdir -p "$ST/pam/usr/share/yoda/pam"
+echo "$VER" > "$ST/pam/usr/share/yoda/pam/VERSION"
+
 echo "== yoda-portal $YODA_PORTAL_REF (Python $($PY_PORTAL -V))"
 W="$ST/portal/usr/share/yoda/portal"
 mkdir -p "$W"
@@ -72,7 +97,7 @@ find "$ST" -name __pycache__ -type d -prune -exec rm -rf {} +
 echo "== packages ($PKG)"
 export PKG_ARCH=$ARCH
 cd "$P/nfpm"
-for c in yoda-admin yoda-ruleset yoda-portal; do
+for c in yoda-admin yoda-ruleset yoda-portal yoda-davrods yoda-pam; do
   nfpm pkg --packager "$PKG" --config "$c.yaml" --target /build/out/ >/dev/null
 done
 chown -R "${HOST_UID:-0}" /build/out

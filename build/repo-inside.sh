@@ -48,8 +48,24 @@ else
   cp /dist/el9/*.rpm "$R/"
   # Refuse unsigned or wrongly signed RPMs: the repo promises gpgcheck=1.
   rpm --import /repo/yoda-packaging.asc
+  # Mirrored upstream RPMs (DavRODS) are signed with the repository key here; anything else
+  # that is not signed by it is refused.
+  printf '%%_gpg_name %s\n%%__gpg /usr/bin/gpg\n' "$FPR" > ~/.rpmmacros
+  if [ -n "${YODA_SIGNING_PASSPHRASE:-}" ]; then
+    printf '%%_gpg_sign_cmd_extra_args --pinentry-mode loopback --passphrase-fd 3\n' >> ~/.rpmmacros
+  fi
   for f in "$R"/*.rpm; do
-    rpm -K "$f" | grep -q "digests signatures OK" || { echo "not signed by the repository key: $f" >&2; exit 1; }
+    rpm -K "$f" | grep -q "digests signatures OK" && continue
+    case "$(basename "$f")" in
+      davrods-*)
+        if [ -n "${YODA_SIGNING_PASSPHRASE:-}" ]; then
+          rpmsign --addsign "$f" 3<<<"$YODA_SIGNING_PASSPHRASE" >/dev/null
+        else
+          rpmsign --addsign "$f" >/dev/null
+        fi ;;
+      *) echo "not signed by the repository key: $f" >&2; exit 1 ;;
+    esac
+    rpm -K "$f" | grep -q "digests signatures OK" || { echo "signing failed: $f" >&2; exit 1; }
   done
   createrepo_c -q --update "$R"
   gpg_sign --armor --detach-sign -o "$R/repodata/repomd.xml.asc" "$R/repodata/repomd.xml"

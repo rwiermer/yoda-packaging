@@ -14,6 +14,7 @@ zone:
 urls:
   portal: @DOMAIN@
   davrods: data.@DOMAIN@
+  davrods_anonymous: public.data.@DOMAIN@
   public: public.@DOMAIN@
 
 instance:
@@ -22,6 +23,12 @@ instance:
 features:
   revisions: true
   notifications: false
+
+davrods:
+  listen: 0.0.0.0:8080            # behind the edge; the container port is not published
+  anonymous_listen: 0.0.0.0:8090  # read-only public data as user anonymous; "" turns it off
+  trusted_proxies: ["172.16.0.0/12", "192.168.0.0/16", "10.0.0.0/8"]
+  anonymous_client_addresses: ["172.31.250.10"]   # the davrods container (compose.yml)
 
 portal:
   title: Yoda quickstart
