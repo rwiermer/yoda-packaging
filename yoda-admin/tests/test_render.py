@@ -1,0 +1,144 @@
+import os
+import stat
+
+import pytest
+
+from yoda_admin import config as cfgmod
+from yoda_admin import paths, render
+
+from conftest import write
+
+
+def parse_cfg(text):
+    """Parse rules_uu.cfg the way the ruleset does (util/config.py): `key = 'value'` or `key =`."""
+    out = {}
+    for line in text.splitlines():
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        k, _, v = line.partition("=")
+        v = v.strip()
+        assert v == "" or (v.startswith("'") and v.endswith("'")), line
+        out[k.strip()] = v[1:-1] if v else None
+    return out
+
+
+def test_rules_uu_cfg_maps_structured_sections(root):
+    full = cfgmod.with_defaults({"zone": {"default_resource": "r1", "replication_resources": ["r2", "r3"]},
+                                 "features": {"deposit": True, "tokens": True},
+                                 "urls": {"eus": "eus.example.org"},
+                                 "jobs": {"data_package_archive": True}})
+    cfg = parse_cfg(render.rules_uu_cfg(full))
+    assert cfg["resource_primary"] == "r1"
+    assert cfg["resource_replica"] == "r2 r3"
+    assert cfg["resource_research"] == "r1"
+    assert cfg["enable_deposit"] == "true"
+    assert cfg["enable_open_search"] == "false"
+    assert cfg["eus_api_fqdn"] == "eus.example.org"
+    assert cfg["eus_api_port"] == "8443"
+    assert cfg["enable_data_package_archive"] == "true"
+    assert cfg["token_database"].endswith("/var/lib/yoda/ruleset/accesstokens.db")
+    assert "enable_inactivity_notification" not in cfg
+
+
+def test_empty_list_is_quoted(root):
+    full = cfgmod.with_defaults({"zone": {"replication_resources": []}})
+    text = render.rules_uu_cfg(full)
+    assert any(l.startswith("resource_replica") and l.endswith("= ''") for l in text.splitlines())
+
+
+def test_ruleset_passthrough_overrides_derived_values(root):
+    full = cfgmod.with_defaults({"ruleset": {"enable_deposit": False, "smtp_server": "smtp://m:25"}})
+    cfg = parse_cfg(render.rules_uu_cfg(cfgmod.with_defaults({"features": {"deposit": True},
+                                                              "ruleset": full["ruleset"]})))
+    assert cfg["enable_deposit"] == "false"
+    assert cfg["smtp_server"] == "smtp://m:25"
+
+
+def test_secrets_come_from_files(root):
+    write(os.path.join(paths.SECRETS, "smtp_password"), "s3cret\n", 0o600)
+    cfg = parse_cfg(render.rules_uu_cfg(cfgmod.with_defaults({})))
+    assert cfg["smtp_password"] == "s3cret"
+    assert "datacite_password" not in cfg
+
+
+def test_newline_in_value_is_refused(root):
+    with pytest.raises(ValueError):
+        render.rules_uu_cfg(cfgmod.with_defaults({"ruleset": {"smtp_server": "a\nb = 'x'"}}))
+
+
+def flask_namespace(full):
+    ns = {}
+    exec(compile(render.flask_cfg(full, "2.1.4-1"), "flask.cfg", "exec"), ns)
+    return ns
+
+
+def test_flask_cfg_is_python_with_expected_values(root):
+    full = cfgmod.with_defaults({"zone": {"host": "provider", "port": 1247, "auth_scheme": "native"},
+                                 "portal": {"title": "My Yoda"}})
+    ns = flask_namespace(full)
+    assert ns["PORTAL_TITLE_TEXT"] == "My Yoda"
+    assert ns["IRODS_ICAT_HOSTNAME"] == "provider"
+    assert ns["IRODS_ICAT_PORT"] == "1247"
+    assert ns["IRODS_AUTH_SCHEME"] == "native"
+    assert ns["YODA_VERSION"] == "2.1.4-1"
+    assert ns["SESSION_COOKIE_SECURE"] is True
+    assert ns["OIDC_ENABLED"] is False
+    assert ns["SECRET_KEY"] is None  # no secret file in this root
+
+
+def test_flask_cfg_cannot_be_injected(root):
+    evil = "x'\nimport os; os.system('false')\n'"
+    ns = flask_namespace(cfgmod.with_defaults({"portal": {"title": evil}}))
+    assert ns["PORTAL_TITLE_TEXT"] == evil
+    assert "os" not in ns
+
+
+def test_flask_cfg_reads_secret_at_runtime(root):
+    write(os.path.join(paths.SECRETS, "flask_secret_key"), "k3y\n", 0o600)
+    text = render.flask_cfg(cfgmod.with_defaults({}), "v")
+    assert "k3y" not in text
+    assert flask_namespace(cfgmod.with_defaults({}))["SECRET_KEY"] == "k3y"
+
+
+def test_flask_cfg_oidc(root):
+    full = cfgmod.with_defaults({"urls": {"portal": "portal.example.org"},
+                                 "portal": {"oidc": {"client_id": "yoda", "auth_base_uri": "https://idp/auth",
+                                                     "scopes": "openid email"}}})
+    ns = flask_namespace(full)
+    assert ns["OIDC_ENABLED"] is True
+    assert ns["OIDC_CALLBACK_URI"] == "https://portal.example.org/user/callback"
+    assert ns["OIDC_AUTH_URI"].startswith("https://idp/auth?response_type=code&client_id=yoda")
+    assert ns["OIDC_CLIENT_SECRET"] is None
+
+
+def test_render_all_writes_atomically_with_modes_and_is_idempotent(root):
+    write(paths.p("/usr/share/yoda/ruleset-irods/core.re.in"), "acSetRescSchemeForCreate { msiSetDefaultResc(\"@DEFAULT_RESC@\",\"forced\"); }\n")
+    raw = {"zone": {"default_resource": "vaultResc"}}
+    changed = render.render_all(raw, ["ruleset", "portal"], "2.1.4-1")
+    cfg = os.path.join(paths.GENERATED, "ruleset", "rules_uu.cfg")
+    core = os.path.join(paths.GENERATED, "ruleset", "core.re")
+    flask = os.path.join(paths.GENERATED, "portal", "flask.cfg")
+    assert sorted(changed) == sorted([cfg, core, flask])
+    assert stat.S_IMODE(os.stat(cfg).st_mode) == 0o640
+    assert stat.S_IMODE(os.stat(flask).st_mode) == 0o644
+    assert '"vaultResc"' in open(core).read()
+    assert not [f for f in os.listdir(os.path.dirname(cfg)) if f.startswith(".tmp-")]
+    assert render.render_all(raw, ["ruleset", "portal"], "2.1.4-1") == []
+
+
+def test_render_only_installed_components(root):
+    changed = render.render_all({}, ["portal"], "v")
+    assert all("/portal/" in c for c in changed)
+
+
+def test_link_themes_later_sources_override(root):
+    for d, names in ((paths.THEME_DIRS[0], ["uu", "vu"]), (paths.THEME_DIRS[2], ["uu", "site"])):
+        for n in names:
+            os.makedirs(os.path.join(d, n))
+    dest = os.path.join(paths.PORTAL_VAR, "themes")
+    os.makedirs(dest)
+    os.symlink("/nonexistent", os.path.join(dest, "removed"))
+    assert render.link_themes(dest) == ["site", "uu", "vu"]
+    assert os.readlink(os.path.join(dest, "uu")) == os.path.join(paths.THEME_DIRS[2], "uu")
+    assert not os.path.lexists(os.path.join(dest, "removed"))

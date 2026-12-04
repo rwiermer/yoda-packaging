@@ -34,3 +34,9 @@ contents:
     dst: /usr/share/yoda/admin/VERSION
 scripts:
   postinstall: /build/src/packaging/pkg/admin/postinst.sh
+
+# RPMs are signed when build-packages.sh gets a key (YODA_SIGNING_KEY); debs are not
+# signed individually, the apt repository metadata is (build/make-repo.sh).
+rpm:
+  signature:
+    key_file: ${YODA_RPM_SIGNING_KEY}

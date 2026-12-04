@@ -156,6 +156,9 @@ def s_put_once(c: Ctx, name: str, owner_group: Optional[str] = None) -> None:
         c.run(["ichmod", "-rM", "read", "public", dst])
         c.changed.append(f"installed {name}")
     if owner_group:
+        if not c.exists(dst):  # only in a dry run: the iput above was not executed
+            c.run(["ichmod", "-rM", "own", owner_group, dst])
+            return
         _rc, out, _ = c.run(["ils", "-A", dst], write=False)
         if f"g:{owner_group}#{c.zone}:own" not in out:
             c.run(["ichmod", "-rM", "own", owner_group, dst])

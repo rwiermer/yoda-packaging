@@ -67,7 +67,7 @@ def problems() -> List[str]:
         f = path_of(name)
         if f and not f.startswith("/run/secrets/"):
             mode = stat.S_IMODE(os.stat(f).st_mode)
-            if mode & 0o077:
+            if mode & 0o037:  # group read is allowed (0640 for service groups)
                 out.append(f"{f}: mode {oct(mode)} is too open, use 0600 or 0640")
     return out
 

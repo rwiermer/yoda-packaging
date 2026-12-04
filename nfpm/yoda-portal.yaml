@@ -47,3 +47,9 @@ scripts:
   preinstall: /build/src/packaging/pkg/portal/preinst.sh
   postinstall: /build/src/packaging/pkg/portal/postinst.sh
   preremove: /build/src/packaging/pkg/portal/preremove.sh
+
+# RPMs are signed when build-packages.sh gets a key (YODA_SIGNING_KEY); debs are not
+# signed individually, the apt repository metadata is (build/make-repo.sh).
+rpm:
+  signature:
+    key_file: ${YODA_RPM_SIGNING_KEY}

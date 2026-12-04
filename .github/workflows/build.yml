@@ -2,7 +2,6 @@ name: build and test
 on:
   push:
     branches: [main]
-    tags: ['v*']
   pull_request:
   workflow_dispatch:
 
@@ -10,7 +9,37 @@ permissions:
   contents: read
 
 jobs:
+  unit:
+    strategy:
+      matrix:
+        python: ['3.9', '3.12']   # EL9 and Ubuntu 24.04 system Python
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: pip install -q pytest pyyaml
+      - run: python -m pytest -q yoda-admin/tests
+      - name: Lint shell
+        run: bash -n build/*.sh tests/*.sh images/provider/entrypoint.sh quickstart/yoda pkg/*/*.sh
+
+  testkey:
+    # A throwaway signing key, so pull requests exercise the signing and repository path too.
+    runs-on: ubuntu-24.04
+    steps:
+      - run: |
+          export GNUPGHOME="$(mktemp -d)"
+          gpg --batch --quiet --passphrase '' --quick-gen-key "Yoda CI throwaway key <ci@invalid>" rsa3072 sign 1d
+          gpg --batch --armor --export-secret-keys > ci-signing.key
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ci-signing-key
+          path: ci-signing.key
+          retention-days: 1
+
   packages:
+    needs: [unit, testkey]
     strategy:
       fail-fast: false
       matrix:
@@ -21,14 +50,15 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version: stable
-      - name: Install nFPM
-        run: go install github.com/goreleaser/nfpm/v2/cmd/nfpm@v2.49.0
-      - name: Lint shell and Python
-        if: matrix.target == 'noble'
-        run: |
-          python3 -m py_compile yoda-admin/yoda_admin/*.py images/provider/provider-config.py tests/portal-smoke.py
-          bash -n build/*.sh tests/*.sh images/provider/entrypoint.sh quickstart/yoda pkg/*/*.sh
+          cache: false
+      - run: go install github.com/goreleaser/nfpm/v2/cmd/nfpm@v2.49.0
+      - uses: actions/download-artifact@v4
+        with:
+          name: ci-signing-key
+          path: ${{ runner.temp }}
       - name: Build packages
+        env:
+          YODA_SIGNING_KEY: ${{ runner.temp }}/ci-signing.key
         run: build/build-packages.sh ${{ matrix.target }}
       - name: Test packages
         run: tests/test-packages.sh ${{ matrix.target }}
@@ -36,6 +66,26 @@ jobs:
         with:
           name: packages-${{ matrix.target }}
           path: dist/${{ matrix.target }}/
+
+  repository:
+    needs: packages
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: '{packages-*,ci-signing-key}'
+          path: ${{ runner.temp }}/in
+      - run: |
+          mkdir -p dist/noble dist/el9
+          mv "$RUNNER_TEMP"/in/packages-noble/* dist/noble/
+          mv "$RUNNER_TEMP"/in/packages-el9/* dist/el9/
+      - name: Signed apt and dnf repository
+        env:
+          YODA_SIGNING_KEY: ${{ runner.temp }}/in/ci-signing-key/ci-signing.key
+        run: build/make-repo.sh "$RUNNER_TEMP/repo" dist
+      - name: Install from it, refuse tampered metadata
+        run: tests/test-repo.sh "$RUNNER_TEMP/repo"
 
   quickstart:
     needs: packages
@@ -46,9 +96,15 @@ jobs:
         with:
           name: packages-noble
           path: dist/noble/
-      - name: Install test client deps
-        run: sudo apt-get install -y -qq python3-requests
       - name: Build images
         run: build/build-images.sh
+      - name: Scan images (report only; the release workflow gates on fixable criticals)
+        run: |
+          for img in provider portal; do
+            docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy:0.77.0 image \
+              --quiet --severity HIGH,CRITICAL --ignore-unfixed --ignorefile /dev/null "yoda-$img:$(. ./versions.env; echo "$YODA_VERSION")" || true
+          done
+      - name: Install test client deps
+        run: sudo apt-get install -y -qq python3-requests
       - name: Quickstart end-to-end test
         run: sudo env PATH="$PATH" tests/test-quickstart.sh
