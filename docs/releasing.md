@@ -34,7 +34,8 @@
    `v<YODA_VERSION>-<YODA_PKG_RELEASE>`.
 4. The release workflow signs the RPMs, rebuilds the repositories with the new packages (older
    releases stay installable), pushes images tagged `2.1.4`, `2.1.4-1` and `2.1`, signs them with
-   cosign (keyless, GitHub OIDC), attaches SPDX SBOM attestations, blocks on fixable critical
+   cosign (keyless, GitHub OIDC), attaches SPDX SBOM attestations (packages only, since the public
+   Rekor log refuses entries above about 16 MB; the full SBOMs with every file are release assets), blocks on fixable critical
    vulnerabilities (Trivy; accepted exceptions go in `.trivyignore` with a reason and an end
    date) and creates a GitHub release with packages, SBOMs and checksums.
 

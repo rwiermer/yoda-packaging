@@ -149,9 +149,22 @@ jobs:
             done
             digest="$(docker inspect --format '{{index .RepoDigests 0}}' "$src")"
             retry_cosign sign --yes "$digest"
+            # Full SBOM (every file with its checksum) for the release assets.
             docker run --rm -v /var/run/docker.sock:/var/run/docker.sock anchore/syft:v1.57.2 \
               "docker:$src" -o spdx-json > "sbom-$img.spdx.json"
-            retry_cosign attest --yes --type spdxjson --predicate "sbom-$img.spdx.json" "$digest"
+            # Packages-only SBOM for the attestation. Keyless cosign uploads the whole attestation
+            # to the public Rekor log, which answers 502 Bad Gateway to requests above about 16 MB;
+            # the per-file entries of the full SBOM push the provider image over that limit.
+            docker run --rm -e SYFT_FILE_METADATA_SELECTION=none \
+              -v /var/run/docker.sock:/var/run/docker.sock anchore/syft:v1.57.2 \
+              "docker:$src" -o spdx-json > "sbom-$img.attest.spdx.json"
+            size=$(stat -c %s "sbom-$img.attest.spdx.json")
+            echo "yoda-$img: full SBOM $(stat -c %s "sbom-$img.spdx.json") bytes, attested SBOM $size bytes"
+            if [ "$size" -gt 10000000 ]; then
+              echo "::error::attested SBOM for yoda-$img is $size bytes; Rekor rejects attestations above about 16 MB"
+              exit 1
+            fi
+            retry_cosign attest --yes --type spdxjson --predicate "sbom-$img.attest.spdx.json" "$digest"
             echo "$img $digest" >> image-digests.txt
           done
       - uses: actions/upload-artifact@v4
