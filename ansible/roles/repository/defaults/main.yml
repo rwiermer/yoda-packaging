@@ -5,3 +5,9 @@ yoda_repo_key_url: "{{ yoda_repo_url }}/yoda-packaging.asc"
 # DavRODS and the provider need packages from the iRODS repository.
 yoda_irods_repo: true
 yoda_irods_key_url: https://packages.irods.org/irods-signing-key.asc
+# How old the package index may get before a run refreshes it (so updates are seen).
+yoda_package_cache_valid_time: 3600
+# The iRODS release every role installs (server, clients, DavRODS runtime), as pinned by this
+# Yoda release (versions.env). Change it here only, to upgrade iRODS.
+yoda_irods_version: 5.0.2
+yoda_irods_plugin_version: 5.0.1

@@ -32,8 +32,6 @@ services:
       - ./config/tls:/etc/yoda/tls:ro
       - vault:/var/lib/irods/Vault
       - ruleset-data:/var/lib/yoda/ruleset     # data access token database, pregenerated data
-    environment:
-      YODA_PROVIDER_HOST: provider
     # The iRODS rule language needs more than Docker's default 64 MB of shared memory,
     # or rules fail with RE_UNABLE_TO_READ_SESSION_VAR (same setting as Yoda's dev compose).
     shm_size: 100mb
@@ -47,7 +45,6 @@ services:
     shm_size: 100mb
     environment:
       YODA_ROLE: jobs
-      YODA_PROVIDER_HOST: provider
     volumes:
       - ./config/yoda.yml:/etc/yoda/yoda.yml:ro
       - ./config/yoda.d:/etc/yoda/yoda.d:ro

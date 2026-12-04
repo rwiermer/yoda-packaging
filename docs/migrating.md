@@ -37,7 +37,7 @@ The output ends with two comment lines:
   expressions. Check that none of them is a Yoda setting you changed; if one is, set the matching key
   in `yoda.yml` (`yoda-admin config show` lists them all with defaults) or under `ruleset:`, which
   passes any `rules_uu.cfg` key through and is validated against the installed ruleset.
-- **secrets found**: write each value to `/etc/yoda/secrets/<name>`, mode 0600, with the renames
+- **secrets found**: write each value with `yoda-admin secrets set <name>` (value on stdin), with the renames
   shown (`irods_password` becomes `irods_admin_password`, `irods_database_password` becomes
   `icat_db_password`). They never go into `yoda.yml`; `config validate` refuses them there.
 
@@ -58,7 +58,8 @@ Then `yoda-admin config validate` must pass.
   `yoda.deploy` Ansible collection (`ansible/` in this repository). Use the collection's
   `repository`, `config`, `provider`, `portal` and `davrods` roles; skip `database` because the
   catalog already exists. The provider role sees `/etc/irods/server_config.json` and does not run
-  `setup_irods.py` again.
+  `setup_irods.py` again. Run it with `--check --diff` first: it lists every change it would
+  make to the host before it makes any (see "Day to day" in `ansible/README.md`).
 - **Containers**: run the `yoda-provider`, `yoda-portal` and `yoda-davrods` images against the same
   database, with the vault volume mounted at `/var/lib/irods/Vault`. Same `yoda.yml` and secrets.
   The quickstart's `compose.yml` shows every mount.
@@ -78,7 +79,8 @@ crontab -u irods -l > /root/irods-crontab.before && crontab -u irods -r
 # 2. Repository and configuration (or the collection's repository + config roles).
 #    Add the repository as in the README, then:
 apt install yoda-admin            # dnf install yoda-admin
-cp yoda.yml /etc/yoda/yoda.yml    # and the secrets from step 1 into /etc/yoda/secrets/
+cp yoda.yml /etc/yoda/yoda.yml    # the catalog connection goes in its database: section
+printf '%s' "$ICAT_DB_PASSWORD" | yoda-admin secrets set icat_db_password   # and so on, from step 1
 yoda-admin config validate
 
 # 3. Keep the data access tokens: the database moves to /var/lib/yoda/ruleset.
@@ -87,8 +89,7 @@ install -o irods -g irods -m 0600 /etc/irods/yoda-ruleset/accesstokens.db /var/l
 
 # 4. The packaged ruleset and PAM stack. yoda-ruleset-enable (run by the package) moves the git
 #    checkout links in /etc/irods to *.pre-yoda and links the packaged files instead.
-apt install yoda-ruleset yoda-pam
-chgrp irods /etc/yoda/secrets/token_database_password && chmod 0640 /etc/yoda/secrets/token_database_password
+apt install yoda-ruleset yoda-pam     # also gives the iRODS account read access to its secret
 
 # 5. See what the zone upgrade would do, then do it. On a zone the playbook maintained, the
 #    migrations find their work done and only record the version; the sync steps update

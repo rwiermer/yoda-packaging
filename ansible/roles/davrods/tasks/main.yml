@@ -4,9 +4,10 @@
               if ansible_facts['os_family'] == 'Debian'
               else 'irods-runtime-' ~ yoda_irods_version ~ '-0.el' ~ ansible_facts['distribution_major_version'] }}"
     state: present
+  notify: restart yoda-davrods
 
 - name: DavRODS and its Yoda configuration
-  ansible.builtin.package: {name: [davrods, yoda-davrods], state: latest}
+  ansible.builtin.package: {name: [davrods, yoda-davrods], state: present}   # updates: yoda.deploy.config
   notify: restart yoda-davrods
 
 - name: DavRODS service

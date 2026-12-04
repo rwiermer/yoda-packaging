@@ -14,7 +14,7 @@ def test_init_generates_irods_safe_values_with_0600(root):
         v = open(f).read().strip()
         assert len(v) == 32 and v.isalnum()
         assert stat.S_IMODE(os.stat(f).st_mode) == 0o600
-    assert stat.S_IMODE(os.stat(paths.SECRETS).st_mode) == 0o700
+    assert stat.S_IMODE(os.stat(paths.SECRETS).st_mode) == 0o711
 
 
 def test_init_keeps_existing_values_unless_forced(root):
@@ -45,3 +45,22 @@ def test_problems_flags_open_modes(root):
 def test_group_write_is_too_open(root):
     write(os.path.join(paths.SECRETS, "smtp_password"), "x", 0o660)
     assert len(secrets.problems()) == 1
+
+
+def test_set_writes_once_and_reports_changes(root):
+    assert secrets.set_value("oidc_client_secret", "abc\n", check=True) is True
+    assert secrets.read("oidc_client_secret") is None          # check changes nothing
+    assert secrets.set_value("oidc_client_secret", "abc\n") is True
+    assert secrets.read("oidc_client_secret") == "abc"
+    assert secrets.set_value("oidc_client_secret", "abc") is False
+    assert stat.S_IMODE(os.stat(os.path.join(paths.SECRETS, "oidc_client_secret")).st_mode) in (0o600, 0o640)
+
+
+def test_set_refuses_unknown_names(root):
+    import pytest
+    with pytest.raises(ValueError):
+        secrets.set_value("no_such_secret", "x")
+
+
+def test_every_reader_is_a_known_secret():
+    assert set(secrets.READERS) <= set(secrets.KNOWN)

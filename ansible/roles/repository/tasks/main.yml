@@ -48,9 +48,16 @@
       register: _irods_apt_repo
       when: yoda_irods_repo
 
-    - name: Refresh the package index
+    - name: Refresh the package index (new repositories)
       ansible.builtin.apt: {update_cache: true}
       when: _yoda_apt_repo is changed or _irods_apt_repo is changed
+
+    # Also in check mode, so a drift check sees the updates a run would install. Refreshing
+    # the index changes nothing on the host that matters, so it never counts as a change.
+    - name: Package index is recent
+      ansible.builtin.apt: {update_cache: true, cache_valid_time: "{{ yoda_package_cache_valid_time }}"}
+      check_mode: false
+      changed_when: false
 
 - name: Repository (EL9)
   when: ansible_facts['os_family'] == 'RedHat'
@@ -67,6 +74,7 @@
         gpgcheck: true
         repo_gpgcheck: true
         gpgkey: "{{ yoda_repo_key_url }}"
+        metadata_expire: "{{ yoda_package_cache_valid_time }}"
 
     - name: iRODS repository
       ansible.builtin.yum_repository:
@@ -76,4 +84,12 @@
         gpgcheck: true
         repo_gpgcheck: true
         gpgkey: "{{ yoda_irods_key_url }}"
+        metadata_expire: "{{ yoda_package_cache_valid_time }}"
       when: yoda_irods_repo
+
+    - name: Package metadata is recent (also in check mode; see above)
+      ansible.builtin.command: >-
+        dnf -q -y makecache --repo yoda --setopt=yoda.metadata_expire={{ yoda_package_cache_valid_time }}
+        {{ ('--repo renci-irods --setopt=renci-irods.metadata_expire=' ~ yoda_package_cache_valid_time) if yoda_irods_repo else '' }}
+      check_mode: false
+      changed_when: false

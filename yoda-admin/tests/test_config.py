@@ -29,7 +29,7 @@ def test_dropins_merge_in_name_order(root):
     write(os.path.join(paths.ETC, "yoda.d", "20-b.yml"), "portal: {title: C}\n")
     write(os.path.join(paths.ETC, "yoda.d", "10-a.yml"), "portal: {title: B, threads: 4}\n")
     write(os.path.join(paths.ETC, "yoda.d", "ignored.yaml"), "portal: {title: X}\n")
-    cfg = cfgmod.load(paths.ETC, use_env=False)
+    cfg = cfgmod.load(paths.ETC)
     assert cfg["zone"] == {"name": "mainZone", "port": 1247}
     assert cfg["portal"] == {"title": "C", "threads": 4}
 
@@ -37,31 +37,30 @@ def test_dropins_merge_in_name_order(root):
 def test_mappings_that_are_values_are_replaced_not_merged(root):
     write(os.path.join(paths.ETC, "yoda.yml"), "portal: {theme_mapping: {uu: UU, vu: VU}}\n")
     write(os.path.join(paths.ETC, "yoda.d", "a.yml"), "portal: {theme_mapping: {other: O}}\n")
-    assert cfgmod.load(paths.ETC, use_env=False)["portal"]["theme_mapping"] == {"other": "O"}
+    assert cfgmod.load(paths.ETC)["portal"]["theme_mapping"] == {"other": "O"}
 
 
-def test_env_overrides_win_and_parse_yaml(root, monkeypatch):
+def test_environment_variables_are_not_a_second_source(root, monkeypatch):
+    # yoda.yml and its drop-ins are the only way to set a key.
     write(os.path.join(paths.ETC, "yoda.yml"), "zone: {port: 1247}\n")
     monkeypatch.setenv("YODA__ZONE__PORT", "1248")
-    monkeypatch.setenv("YODA__FEATURES__DEPOSIT", "true")
-    monkeypatch.setenv("YODA__ZONE__REPLICATION_RESOURCES", "[a, b]")
-    monkeypatch.setenv("YODA__URLS__EUS", "")
-    cfg = cfgmod.load(paths.ETC)
-    assert cfg["zone"]["port"] == 1248
-    assert cfg["features"]["deposit"] is True
-    assert cfg["zone"]["replication_resources"] == ["a", "b"]
-    assert cfg["urls"]["eus"] == ""
+    assert cfgmod.load(paths.ETC)["zone"]["port"] == 1247
+
+
+def test_database_section_defaults(root):
+    assert cfgmod.with_defaults({})["database"] == {"host": "localhost", "port": 5432, "name": "ICAT", "user": "irods"}
+    assert cfgmod.with_defaults({"database": {"host": "db"}})["database"]["host"] == "db"
 
 
 def test_top_level_must_be_mapping(root):
     write(os.path.join(paths.ETC, "yoda.yml"), "- a\n- b\n")
     with pytest.raises(cfgmod.ConfigError):
-        cfgmod.load(paths.ETC, use_env=False)
+        cfgmod.load(paths.ETC)
 
 
 def test_empty_file_is_valid(root):
     write(os.path.join(paths.ETC, "yoda.yml"), "")
-    assert cfgmod.validate(cfgmod.load(paths.ETC, use_env=False)) == []
+    assert cfgmod.validate(cfgmod.load(paths.ETC)) == []
 
 
 @pytest.mark.parametrize("cfg, fragment", [

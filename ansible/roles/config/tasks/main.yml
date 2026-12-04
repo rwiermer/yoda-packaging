@@ -1,11 +1,23 @@
 - name: yoda-admin
   ansible.builtin.package: {name: yoda-admin, state: present}
 
+- name: Installed packages
+  ansible.builtin.package_facts:
+  when: yoda_update
+
+# The other roles only install what is missing; updates happen here, all Yoda packages at once.
+# The restart waits for the handlers (the provider role applies them before the zone upgrade).
+- name: Yoda updates within the channel (one transaction)
+  ansible.builtin.package:
+    name: "{{ yoda_packages | select('in', ansible_facts.packages) | list }}"
+    state: latest
+  when: yoda_update
+  notify: yoda restart after update
+
 - name: Directories
   ansible.builtin.file: {path: "{{ item.path }}", state: directory, mode: "{{ item.mode }}"}
   loop:
     - {path: /etc/yoda/yoda.d, mode: "0755"}
-    - {path: /etc/yoda/secrets, mode: "0711"}   # services traverse it to their own secret (as the packages set)
     - {path: /etc/yoda/tls, mode: "0755"}
 
 - name: yoda.yml
@@ -13,45 +25,55 @@
     dest: /etc/yoda/yoda.yml
     content: "{{ {'version': 1} | combine(yoda_config) | to_nice_yaml(indent=2, sort_keys=false) }}"
     mode: "0644"
-  notify: yoda render
+  notify: yoda restart services     # the services read it at start (jobs, portal, DavRODS)
 
 - name: Drop-ins
   ansible.builtin.copy:
     dest: "/etc/yoda/yoda.d/{{ item.key }}.yml"
-    content: "{{ item.value | to_nice_yaml(indent=2, sort_keys=false) }}"
+    content: "{{ _dropin_header ~ (item.value | to_nice_yaml(indent=2, sort_keys=false)) }}"
     mode: "0644"
   loop: "{{ yoda_config_dropins | dict2items }}"
   loop_control: {label: "{{ item.key }}"}
-  notify: yoda render
+  notify: yoda restart services
 
-- name: Look up the iRODS service group (exists once the provider is installed)
-  ansible.builtin.getent: {database: group, key: irods, fail_key: false}
+# A drop-in taken out of yoda_config_dropins would otherwise keep overriding yoda.yml. Only files
+# this role wrote (they start with the header) are removed; hand-placed drop-ins stay.
+- name: Drop-ins this role wrote earlier
+  ansible.builtin.find:
+    paths: /etc/yoda/yoda.d
+    patterns: "*.yml"
+    contains: "{{ _dropin_header | trim | regex_escape }}"
+    read_whole_file: false
+  register: _managed_dropins
 
-- name: Secrets from the inventory
-  ansible.builtin.copy:
-    dest: "/etc/yoda/secrets/{{ item.key }}"
-    content: "{{ item.value }}\n"
-    mode: "{{ '0640' if _svc else '0600' }}"
-    group: "{{ 'irods' if _svc else 'root' }}"
+- name: Obsolete drop-ins removed
+  ansible.builtin.file: {path: "{{ item }}", state: absent}
+  loop: "{{ _managed_dropins.files | map(attribute='path') | reject('in', _wanted) | list }}"
   vars:
-    _svc: "{{ item.key in yoda_service_secrets and (ansible_facts.getent_group.irods | default(none)) is not none }}"
+    _wanted: "{{ yoda_config_dropins.keys() | map('regex_replace', '^', '/etc/yoda/yoda.d/')
+                 | map('regex_replace', '$', '.yml') | list }}"
+  notify: yoda restart services
+
+# Secret values come from the inventory; their files and permissions are yoda-admin's (the same
+# command the packages run), so there is one rule for who may read which secret. The value goes
+# in on stdin, never on a command line. A changed secret restarts the services.
+- name: Secrets from the inventory
+  ansible.builtin.command:
+    argv: "{{ ['yoda-admin', 'secrets', 'set', item.key] + (['--check'] if ansible_check_mode else []) }}"
+    stdin: "{{ item.value }}"
+  check_mode: false
   loop: "{{ yoda_secrets | dict2items }}"
   loop_control: {label: "{{ item.key }}"}
+  register: _secret_set
+  changed_when: "'changed: none' not in _secret_set.stdout"
   no_log: true
-  notify: yoda render
+  notify: yoda restart all
 
-- name: Generate the secrets that are still missing
-  ansible.builtin.command: yoda-admin secrets init
+- name: Generated secrets and the permissions of all secrets
+  ansible.builtin.command: yoda-admin secrets init{{ ' --check' if ansible_check_mode else '' }}
+  check_mode: false
   register: _secrets_init
-  changed_when: "'nothing (all present)' not in _secrets_init.stdout"
-
-- name: Secrets the iRODS service account reads
-  ansible.builtin.file:
-    path: "/etc/yoda/secrets/{{ item }}"
-    group: irods
-    mode: "0640"
-  loop: "{{ yoda_service_secrets }}"
-  when: (ansible_facts.getent_group.irods | default(none)) is not none
+  changed_when: "'changed: none' not in _secrets_init.stdout"
 
 - name: TLS files
   ansible.builtin.copy:
@@ -64,4 +86,27 @@
 
 - name: Validate the configuration (fails the play before anything restarts)
   ansible.builtin.command: yoda-admin config validate
+  check_mode: false     # read-only
   changed_when: false
+
+# Every run, not only after a change above: this also puts back hand edits of the generated
+# files (/etc/yoda/generated, /etc/pam.d/irods) and of what iRODS takes from yoda.yml (catalog
+# connection in server_config.json, /etc/irods/tls). In check mode it only lists them.
+- name: Generated files match the configuration
+  ansible.builtin.command: yoda-admin config render{{ ' --check' if ansible_check_mode else '' }}
+  check_mode: false
+  register: _render
+  changed_when: "'changed: none' not in _render.stdout"
+  notify: yoda restart services
+
+# The other roles take settings from here, the effective configuration as yoda-admin sees it
+# (yoda.yml, drop-ins and defaults), instead of keeping copies in Ansible variables.
+- name: Effective configuration
+  ansible.builtin.command: yoda-admin config show
+  check_mode: false
+  changed_when: false
+  register: _yoda_show
+
+- name: Effective configuration as a fact (yoda_effective)
+  ansible.builtin.set_fact:
+    yoda_effective: "{{ _yoda_show.stdout | from_yaml }}"

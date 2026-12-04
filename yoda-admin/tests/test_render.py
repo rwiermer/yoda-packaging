@@ -127,6 +127,26 @@ def test_render_all_writes_atomically_with_modes_and_is_idempotent(root):
     assert render.render_all(raw, ["ruleset", "portal"], "2.1.4-1") == []
 
 
+def test_render_check_reports_drift_and_writes_nothing(root):
+    raw = {"zone": {"default_resource": "vaultResc"}}
+    cfg = os.path.join(paths.GENERATED, "ruleset", "rules_uu.cfg")
+    flask = os.path.join(paths.GENERATED, "portal", "flask.cfg")
+    # Nothing rendered yet: everything is drift, and nothing appears.
+    assert sorted(render.render_all(raw, ["ruleset", "portal"], "1", dry_run=True)) == sorted([cfg, flask])
+    assert not os.path.exists(cfg)
+    render.render_all(raw, ["ruleset", "portal"], "1")
+    assert render.render_all(raw, ["ruleset", "portal"], "1", dry_run=True) == []
+    # A hand edit and a loosened mode are drift; --check leaves them, a render repairs them.
+    with open(flask, "a") as fh:
+        fh.write("DEBUG = True\n")
+    os.chmod(cfg, 0o644)
+    assert sorted(render.render_all(raw, ["ruleset", "portal"], "1", dry_run=True)) == sorted([cfg, flask])
+    assert "DEBUG = True" in open(flask).read() and stat.S_IMODE(os.stat(cfg).st_mode) == 0o644
+    assert sorted(render.render_all(raw, ["ruleset", "portal"], "1")) == sorted([cfg, flask])
+    assert "DEBUG = True" not in open(flask).read() and stat.S_IMODE(os.stat(cfg).st_mode) == 0o640
+    assert render.render_all(raw, ["ruleset", "portal"], "1", dry_run=True) == []
+
+
 def test_render_only_installed_components(root):
     changed = render.render_all({}, ["portal"], "v")
     assert all("/portal/" in c for c in changed)
@@ -148,3 +168,34 @@ def test_token_settings_reach_the_ruleset(root):
     cfg = parse_cfg(render.rules_uu_cfg(cfgmod.with_defaults({"features": {"tokens": True}})))
     assert (cfg["token_length"], cfg["token_lifetime"], cfg["token_expiration_notification"]) == ("32", "72", "24")
     assert "token_length" not in parse_cfg(render.rules_uu_cfg(cfgmod.with_defaults({})))
+
+
+def test_irods_component_owns_catalog_connection_and_tls(root):
+    import getpass
+    import json
+    me = getpass.getuser()
+    write(os.path.join(paths.SECRETS, "icat_db_password"), "new-pw\n", 0o600)
+    write(paths.p("/etc/yoda/tls/provider.key"), "KEY\n", 0o600)
+    cfg = paths.p("/etc/irods/server_config.json")
+    sc = {"plugin_configuration": {"database": {"technology": "postgres", "host": "localhost", "port": 5432,
+                                                "name": "ICAT", "username": "irods", "password": "old-pw",
+                                                "odbc_driver": "PostgreSQL"}},
+          "zone_key": "keep-me"}
+    write(cfg, json.dumps(sc), 0o600)
+    raw = {"zone": {"service_account": me}, "database": {"host": "db.example.org"}}
+    key = paths.p("/etc/irods/tls/provider.key")
+    # Check mode: both differ, nothing written.
+    assert sorted(render.render_all(raw, ["irods"], "1", dry_run=True)) == sorted(
+        [paths.p("/etc/irods/tls"), key, cfg])
+    assert json.load(open(cfg))["plugin_configuration"]["database"]["password"] == "old-pw"
+    assert sorted(render.render_all(raw, ["irods"], "1")) == sorted([paths.p("/etc/irods/tls"), key, cfg])
+    db = json.load(open(cfg))["plugin_configuration"]["database"]
+    assert (db["host"], db["password"], db["odbc_driver"]) == ("db.example.org", "new-pw", "PostgreSQL")
+    assert json.load(open(cfg))["zone_key"] == "keep-me"             # iRODS's own settings stay
+    assert open(key).read() == "KEY\n" and stat.S_IMODE(os.stat(key).st_mode) == 0o600
+    assert render.render_all(raw, ["irods"], "1") == []
+    assert render.render_all(raw, ["irods"], "1", dry_run=True) == []
+
+
+def test_irods_component_needs_the_service_account(root):
+    assert render.render_all({"zone": {"service_account": "no-such-user-xyz"}}, ["irods"], "1") == []

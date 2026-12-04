@@ -57,9 +57,10 @@ jobs:
         with:
           name: ci-signing-key
           path: ${{ runner.temp }}
-      - name: Build packages
+      - name: Build packages (and the same code as the next release, for the update test)
         env:
           YODA_SIGNING_KEY: ${{ runner.temp }}/ci-signing.key
+          YODA_NEXT_RELEASE: "1"
         run: build/build-packages.sh ${{ matrix.target }}
       - name: Test packages
         run: tests/test-packages.sh ${{ matrix.target }}
@@ -81,16 +82,26 @@ jobs:
           mkdir -p dist/noble dist/el9
           mv "$RUNNER_TEMP"/in/packages-noble/* dist/noble/
           mv "$RUNNER_TEMP"/in/packages-el9/* dist/el9/
+          mkdir -p dist-next && mv dist/noble/next dist-next/noble && mv dist/el9/next dist-next/el9
       - name: Signed apt and dnf repository
         env:
           YODA_SIGNING_KEY: ${{ runner.temp }}/in/ci-signing-key/ci-signing.key
-        run: build/make-repo.sh "$RUNNER_TEMP/repo" dist
+        run: |
+          build/make-repo.sh "$RUNNER_TEMP/repo" dist
+          # The same repository after publishing the next release (Ansible update test).
+          cp -a "$RUNNER_TEMP/repo" "$RUNNER_TEMP/repo-next"
+          build/make-repo.sh "$RUNNER_TEMP/repo-next" dist-next
       - name: Install from it, refuse tampered metadata
         run: tests/test-repo.sh "$RUNNER_TEMP/repo"
       - uses: actions/upload-artifact@v4
         with:
           name: repository
           path: ${{ runner.temp }}/repo/
+          retention-days: 3
+      - uses: actions/upload-artifact@v4
+        with:
+          name: repository-next
+          path: ${{ runner.temp }}/repo-next/
           retention-days: 3
 
   ansible:
@@ -107,8 +118,12 @@ jobs:
         with:
           name: repository
           path: ${{ runner.temp }}/repo
-      - name: Single-host install, checks and an idempotent second run
-        run: tests/test-ansible.sh ${{ matrix.target }} "$RUNNER_TEMP/repo"
+      - uses: actions/download-artifact@v4
+        with:
+          name: repository-next
+          path: ${{ runner.temp }}/repo-next
+      - name: Install, idempotent rerun, drift check and repair, update to the next release
+        run: tests/test-ansible.sh ${{ matrix.target }} "$RUNNER_TEMP/repo" "$RUNNER_TEMP/repo-next"
 
   quickstart:
     needs: packages

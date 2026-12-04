@@ -11,6 +11,9 @@ zone:
   auth_scheme: native          # quickstart; production uses pam_password with your IdP
   ca_certificate_file: /etc/yoda/tls/ca.crt
 
+database:
+  host: db                     # the compose service; password: secrets/icat_db_password
+
 urls:
   portal: @DOMAIN@
   davrods: data.@DOMAIN@

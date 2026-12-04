@@ -3,11 +3,15 @@
 # (Ubuntu 24.04 or Rocky 9) from a signed repository tree, including PostgreSQL, the iRODS
 # provider, the portal and DavRODS. Then: health checks, WebDAV, and a second run that must
 # change nothing.
-#   tests/test-ansible.sh <noble|el9> <repo-dir>     (repo-dir from build/make-repo.sh)
+#   tests/test-ansible.sh <noble|el9> <repo-dir> [next-repo-dir]   (from build/make-repo.sh)
+# With next-repo-dir (the repository plus the next package release, see YODA_NEXT_RELEASE in
+# build/inside.sh) the test also updates the installed host to that release.
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")/.." && pwd)"
 TARGET="${1:?usage: test-ansible.sh <noble|el9> <repo-dir>}"
-REPO="$(cd "${2:?usage: test-ansible.sh <noble|el9> <repo-dir>}" && pwd)"
+REPO="$(cd "${2:?usage: test-ansible.sh <noble|el9> <repo-dir> [next-repo-dir]}" && pwd)"
+NEXT=()
+if [ -n "${3:-}" ]; then NEXT=(-v "$(cd "$3" && pwd):/srv/repo-next:ro"); fi
 DOCKER="${DOCKER:-docker}"
 NAME="yoda-ansible-$TARGET"
 case "$TARGET" in
@@ -21,7 +25,7 @@ DOCKER_BUILDKIT=1 $DOCKER build -q "${SECRET[@]}" --build-arg BASE="$BASE" -t "$
 $DOCKER rm -f "$NAME" >/dev/null 2>&1 || true
 trap '[ -n "${KEEP:-}" ] || $DOCKER rm -f "$NAME" >/dev/null 2>&1' EXIT
 $DOCKER run -d --name "$NAME" --hostname provider.yoda.test --privileged --cgroupns=host -v /sys/fs/cgroup:/sys/fs/cgroup:rw \
-  --tmpfs /run:exec --tmpfs /run/lock "${CA[@]}" -v "$REPO:/srv/repo:ro" \
+  --tmpfs /run:exec --tmpfs /run/lock "${CA[@]}" -v "$REPO:/srv/repo-current:ro" "${NEXT[@]}" \
   -v "$HERE/ansible:/collections/ansible_collections/yoda/deploy:ro" -v "$HERE/tests/ansible:/test:ro" \
   "$NAME" >/dev/null
 $DOCKER exec "$NAME" bash /test/inside.sh

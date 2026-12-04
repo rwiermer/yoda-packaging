@@ -7,6 +7,7 @@ Lookup order for a secret <name>:
 """
 from __future__ import annotations
 
+import grp
 import os
 import secrets as _rnd
 import stat
@@ -72,16 +73,102 @@ def problems() -> List[str]:
     return out
 
 
-def init(directory: Optional[str] = None, force: bool = False) -> List[str]:
+# The one service that reads a secret file itself (at start); its group gets read access
+# (0640). Every other secret is root only (0600): yoda-admin renders it into a root-written file.
+READERS = {
+    "token_database_password": "irods",      # zone upgrade and jobs, as the iRODS service account
+    "flask_secret_key": "yoda-portal",
+    "oidc_client_secret": "yoda-portal",
+}
+DIR_MODE = 0o711   # services traverse the directory to their own secret only
+
+
+def _gid(group: str) -> int:
+    try:
+        return grp.getgrnam(group).gr_gid
+    except KeyError:
+        return -1
+
+
+def wanted(name: str):
+    """(mode, gid) a secret file should have; gid -1 = root's group (the reader is not installed)."""
+    gid = _gid(READERS[name]) if name in READERS else -1
+    return (0o640, gid) if gid >= 0 else (0o600, 0)
+
+
+def _managed_dir(directory: str) -> bool:
+    """Only a directory root can change (not a read-only container mount)."""
+    return os.geteuid() == 0 and os.path.isdir(directory) and os.access(directory, os.W_OK)
+
+
+def permissions(directory: Optional[str] = None, check: bool = False) -> List[str]:
+    """Bring the directory and every known secret to its mode and group (READERS). Returns what
+    was (with check: would be) changed. The packages and configuration management call this:
+    it is the only place secret permissions are decided."""
+    directory = directory or paths.SECRETS
+    if not _managed_dir(directory):
+        return []
+    fixed = []
+    if stat.S_IMODE(os.stat(directory).st_mode) != DIR_MODE:
+        fixed.append(directory)
+        if not check:
+            os.chmod(directory, DIR_MODE)
+    for name in KNOWN:
+        f = os.path.join(directory, name)
+        if not os.path.isfile(f):
+            continue
+        mode, gid = wanted(name)
+        st = os.stat(f)
+        if stat.S_IMODE(st.st_mode) != mode or st.st_gid != gid or st.st_uid != 0:
+            fixed.append(f)
+            if not check:
+                os.chown(f, 0, gid)
+                os.chmod(f, mode)
+    return fixed
+
+
+def set_value(name: str, value: str, directory: Optional[str] = None, check: bool = False) -> bool:
+    """Write one secret (atomically, with its permissions). Returns True if it changed."""
+    if name not in KNOWN:
+        raise ValueError(f"unknown secret {name} (known: {', '.join(KNOWN)})")
+    directory = directory or paths.SECRETS
+    value = value.strip()
+    f = os.path.join(directory, name)
+    try:
+        with open(f) as fh:
+            if fh.read().strip() == value:
+                return False
+    except FileNotFoundError:
+        pass
+    if check:
+        return True
+    os.makedirs(directory, mode=DIR_MODE, exist_ok=True)
+    mode, gid = wanted(name)
+    tmp = f + ".tmp"
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as fh:
+        fh.write(value + "\n")
+    if os.geteuid() == 0:
+        os.chown(tmp, 0, gid)
+    os.chmod(tmp, mode)
+    os.replace(tmp, f)
+    return True
+
+
+def init(directory: Optional[str] = None, force: bool = False, check: bool = False) -> List[str]:
     """Create random values for the secrets Yoda can generate itself. Returns created names."""
     directory = directory or paths.SECRETS
-    os.makedirs(directory, mode=0o700, exist_ok=True)
+    if not check:
+        os.makedirs(directory, mode=DIR_MODE, exist_ok=True)
     created = []
     for name, (_desc, generated) in KNOWN.items():
         if not generated:
             continue
         f = os.path.join(directory, name)
         if os.path.exists(f) and not force:
+            continue
+        if check:
+            created.append(name)
             continue
         fd = os.open(f, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         with os.fdopen(fd, "w") as fh:

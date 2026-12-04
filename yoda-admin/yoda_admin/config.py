@@ -38,6 +38,13 @@ SCHEMA: Dict[str, Dict[str, tuple]] = {
         "pam_password_min_time": (int, 1209600),
         "pam_fail_delay": (int, 1000000),   # microseconds
     },
+    # The iRODS catalog database. The password is the secret icat_db_password.
+    "database": {
+        "host": (str, "localhost"),
+        "port": (int, 5432),
+        "name": (str, "ICAT"),
+        "user": (str, "irods"),
+    },
     "urls": {
         "portal": (str, "portal.yoda.test"),
         "davrods": (str, "data.yoda.test"),
@@ -144,23 +151,9 @@ def config_files(etc: str = ETC) -> List[str]:
     return files
 
 
-def env_overrides(environ=os.environ) -> Dict[str, Any]:
-    """YODA__SECTION__KEY=value -> {section: {key: value}} (values parsed as YAML)."""
-    out: Dict[str, Any] = {}
-    for name, raw in environ.items():
-        if not name.startswith("YODA__"):
-            continue
-        parts = [p.lower() for p in name[len("YODA__"):].split("__") if p]
-        if not parts:
-            continue
-        node = out
-        for p in parts[:-1]:
-            node = node.setdefault(p, {})
-        node[parts[-1]] = yaml.safe_load(raw) if raw != "" else ""
-    return out
-
-
-def load(etc: str = ETC, use_env: bool = True) -> Dict[str, Any]:
+def load(etc: str = ETC) -> Dict[str, Any]:
+    """yoda.yml, then the drop-ins in yoda.d/ in name order. These files are the only source of
+    settings: no environment variables, no defaults elsewhere (see SCHEMA)."""
     merged: Dict[str, Any] = {}
     for f in config_files(etc):
         with open(f) as fh:
@@ -168,8 +161,6 @@ def load(etc: str = ETC, use_env: bool = True) -> Dict[str, Any]:
         if not isinstance(data, dict):
             raise ConfigError([f"{f}: top level must be a mapping"])
         merged = _deep_merge(merged, data)
-    if use_env:
-        merged = _deep_merge(merged, env_overrides())
     return merged
 
 
