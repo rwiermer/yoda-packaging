@@ -1,0 +1,46 @@
+{
+    "links": [
+        {
+            "rel": "describedby",
+            "href": "https://yoda.uu.nl/schemas/default-3/metadata.json"
+        }
+    ],
+    "Title": "Demo experiment 01: temperature and pH over time",
+    "Description": "Temperature and pH of ten samples, measured every 6 seconds for 50 minutes. Sample data for a Yoda demonstration.",
+    "Discipline": [
+        "Natural Sciences - Chemical sciences (1.4)"
+    ],
+    "Language": "en - English",
+    "Keyword": [
+        "demo",
+        "temperature",
+        "pH"
+    ],
+    "Data_Classification": "Public",
+    "Retention_Period": 10,
+    "Creator": [
+        {
+            "Name": {
+                "Given_Name": "Demo",
+                "Family_Name": "Researcher"
+            },
+            "Affiliation": [
+                {
+                    "Affiliation_Name": "Yoda demo"
+                }
+            ]
+        }
+    ],
+    "License": "Creative Commons Attribution 4.0 International Public License",
+    "Data_Access_Restriction": "Open - freely retrievable",
+    "System": {
+        "Last_Modified_Date": "2026-12-04T15:58:08",
+        "Persistent_Identifier_Datapackage": {
+            "Identifier_Scheme": "DOI",
+            "Identifier": "10.0000/VM-TEST-1"
+        },
+        "Publication_Date": "2026-12-04T15:59:01.117171",
+        "Open_access_Link": "https://public.data.yoda.test/vault-vm-test/package",
+        "License_URI": "https://creativecommons.org/licenses/by/4.0/legalcode"
+    }
+}

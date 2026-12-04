@@ -75,7 +75,7 @@ jobs:
       - run: python -m pytest -q yoda-admin/tests
       - run: python tests/check-versions.py
       - name: Lint shell
-        run: bash -n build/*.sh tests/*.sh tests/ansible/*.sh images/provider/entrypoint.sh quickstart/yoda quickstart/demo/seed.sh pkg/*/*.sh
+        run: bash -n build/*.sh tests/*.sh tests/ansible/*.sh images/*/entrypoint.sh quickstart/yoda quickstart/demo/*.sh pkg/*/*.sh
 
   testkey:
     # A throwaway signing key, so pull requests exercise the signing and repository path too.
@@ -221,7 +221,7 @@ jobs:
         run: build/build-images.sh
       - name: Scan images (report only; the release workflow gates on fixable criticals)
         run: |
-          for img in provider portal davrods; do
+          for img in provider portal davrods public datacite-mock; do
             docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy:0.77.0 image \
               --quiet --severity HIGH,CRITICAL --ignore-unfixed --ignorefile /dev/null "yoda-$img:$(. ./versions.env; echo "$YODA_VERSION")" || true
           done
@@ -229,3 +229,41 @@ jobs:
         run: sudo apt-get install -y -qq python3-requests
       - name: Quickstart end-to-end test
         run: sudo env PATH="$PATH" tests/test-quickstart.sh ${{ matrix.mode == 'oidc' && '--oidc' || '' }}
+
+  # Nightly (and manual) only: a real publication on DataCite's test system, so a change on
+  # DataCite's side shows up before a release. Needs the repository secrets DATACITE_TEST_USERNAME,
+  # DATACITE_TEST_PREFIX and DATACITE_TEST_PASSWORD (a free test account, doi.test.datacite.org);
+  # without them the job says so and passes. Each run registers one draft test DOI.
+  quickstart-datacite:
+    needs: [packages]
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    env:
+      DATACITE_USERNAME: ${{ secrets.DATACITE_TEST_USERNAME }}
+      DATACITE_PREFIX: ${{ secrets.DATACITE_TEST_PREFIX }}
+      DATACITE_PASSWORD: ${{ secrets.DATACITE_TEST_PASSWORD }}
+    steps:
+      - name: Test account configured?
+        id: acct
+        run: |
+          if [ -n "$DATACITE_USERNAME" ] && [ -n "$DATACITE_PREFIX" ] && [ -n "$DATACITE_PASSWORD" ]; then
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::No DataCite test account (secrets DATACITE_TEST_*): skipping the DataCite test"
+          fi
+      - uses: actions/checkout@v4
+        if: steps.acct.outputs.ok == 'true'
+      - uses: actions/download-artifact@v4
+        if: steps.acct.outputs.ok == 'true'
+        with:
+          name: packages-noble
+          path: dist/noble/
+      - name: Build images
+        if: steps.acct.outputs.ok == 'true'
+        run: build/build-images.sh
+      - name: Install test client deps
+        if: steps.acct.outputs.ok == 'true'
+        run: sudo apt-get install -y -qq python3-requests
+      - name: Publication with a DataCite test DOI
+        if: steps.acct.outputs.ok == 'true'
+        run: sudo --preserve-env=DATACITE_USERNAME,DATACITE_PREFIX,DATACITE_PASSWORD env PATH="$PATH" tests/test-quickstart.sh --datacite-test

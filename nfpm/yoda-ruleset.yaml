@@ -16,6 +16,7 @@ overrides:
       - "yoda-admin (= ${YODA_VERSION}-${YODA_PKG_RELEASE})"
       - "python3"
       - "libmagic1"
+      - "openssh-client"     # publication: tools/securecopy.sh (ssh, scp)
     recommends:
       - "irods-rule-engine-plugin-python"
   rpm:
@@ -23,6 +24,7 @@ overrides:
       - "yoda-admin = ${YODA_VERSION}-${YODA_PKG_RELEASE}"
       - "python3"
       - "file-libs"
+      - "openssh-clients"    # publication: tools/securecopy.sh (ssh, scp)
     recommends:
       - "irods-rule-engine-plugin-python"
 contents:

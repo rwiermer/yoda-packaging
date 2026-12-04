@@ -38,7 +38,9 @@ EXECCMD = "/var/lib/irods/msiExecCmd_bin"
 EXEC_SCRIPTS = ["admin/admin-remove-orphan-vault-if-empty.sh", "admin/admin-vaultactions.sh",
                 "admin/admin-vaultingest.sh", "admin/admin-vault-deaccession.sh",
                 "admin/admin-copy-to-research.sh", "admin/admin-vault-archive.sh",
-                "admin/admin-datarequestactions.sh", "admin/admin-datarequest-temp-write-permission.sh"]
+                "admin/admin-datarequestactions.sh", "admin/admin-datarequest-temp-write-permission.sh",
+                # Publication: copies landing pages and metadata to inbox@<public host> over SSH.
+                "securecopy.sh"]
 
 
 def link(name, target):

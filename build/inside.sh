@@ -24,12 +24,12 @@ if [ "$TARGET" = noble ]; then
   apt-get install -y -qq --no-install-recommends ca-certificates >/dev/null
   trust_extra_ca
   apt-get install -y -qq --no-install-recommends python3 python3-venv python3-dev gcc make rsync \
-    apache2-dev libmagic1 libsqlcipher-dev ca-certificates >/dev/null
+    apache2-dev libmagic1 libsqlcipher-dev libsqlite3-dev git ca-certificates >/dev/null
   PY_RULESET=/usr/bin/python3; PY_PORTAL=/usr/bin/python3.12; PKG=deb; ARCH=amd64
 else
   trust_extra_ca
   dnf -q -y install python3 python3-devel python3.12 python3.12-devel gcc make rsync httpd-devel file-libs \
-    redhat-rpm-config >/dev/null
+    redhat-rpm-config sqlite-devel git >/dev/null
   PY_RULESET=/usr/bin/python3; PY_PORTAL=/usr/bin/python3.12; PKG=rpm; ARCH=x86_64
 fi
 VER="$YODA_VERSION-$YODA_PKG_RELEASE"
@@ -95,12 +95,28 @@ $PY_PORTAL -m venv /usr/lib/yoda/portal/venv
 /usr/lib/yoda/portal/venv/bin/pip install -q --no-compile -r "$W/requirements.txt"
 mkdir -p "$ST/portal/usr/lib/yoda/portal"
 cp -a /usr/lib/yoda/portal/venv "$ST/portal/usr/lib/yoda/portal/"
+
+echo "== yoda-public: moai $YODA_MOAI_REF (Python $($PY_PORTAL -V)) and the landing pages"
+U="$ST/public/usr/share/yoda/public"
+mkdir -p "$U"
+# Yoda's landing page assets and themes (roles/yoda_landingpages/files).
+rsync -a "$S/yoda/roles/yoda_landingpages/files/" "$U/landingpages/"
+echo "$VER" > "$U/VERSION"
+# With its .git: moai's build (setuptools_scm) finds its subpackages and its version through git.
+rm -rf /tmp/moai-src && rsync -a "$S/yoda-moai/" /tmp/moai-src/
+git config --global --add safe.directory /tmp/moai-src
+$PY_PORTAL -m venv /usr/lib/yoda/moai/venv
+/usr/lib/yoda/moai/venv/bin/pip install -q --upgrade pip
+/usr/lib/yoda/moai/venv/bin/pip install -q --no-compile /tmp/moai-src psycopg2-binary==2.9.10
+test -f /usr/lib/yoda/moai/venv/lib/python3.12/site-packages/moai/provider/file.py
+mkdir -p "$ST/public/usr/lib/yoda/moai"
+cp -a /usr/lib/yoda/moai/venv "$ST/public/usr/lib/yoda/moai/"
 find "$ST" -name __pycache__ -type d -prune -exec rm -rf {} +
 
 echo "== packages ($PKG)"
 export PKG_ARCH=$ARCH
 cd "$P/nfpm"
-for c in yoda-admin yoda-ruleset yoda-portal yoda-davrods yoda-pam; do
+for c in yoda-admin yoda-ruleset yoda-portal yoda-davrods yoda-pam yoda-public; do
   nfpm pkg --packager "$PKG" --config "$c.yaml" --target /build/out/ >/dev/null
 done
 # Tests only (YODA_NEXT_RELEASE=1): the same code once more as the next package release, in
@@ -109,7 +125,7 @@ if [ -n "${YODA_NEXT_RELEASE:-}" ]; then
   NEXT="$YODA_VERSION-$((YODA_PKG_RELEASE + 1))"
   grep -rlx --include VERSION -F "$VER" "$ST" | while read -r f; do echo "$NEXT" > "$f"; done
   mkdir -p /build/out/next
-  for c in yoda-admin yoda-ruleset yoda-portal yoda-davrods yoda-pam; do
+  for c in yoda-admin yoda-ruleset yoda-portal yoda-davrods yoda-pam yoda-public; do
     YODA_PKG_RELEASE=$((YODA_PKG_RELEASE + 1)) nfpm pkg --packager "$PKG" --config "$c.yaml" --target /build/out/next/ >/dev/null
   done
 fi

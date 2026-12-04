@@ -1,0 +1,10 @@
+- name: restart yoda-moai
+  ansible.builtin.systemd_service: {name: yoda-moai, state: restarted}
+
+- name: reload sshd
+  ansible.builtin.systemd_service:
+    name: "{{ 'ssh' if ansible_facts['os_family'] == 'Debian' else 'sshd' }}"
+    state: reloaded
+
+- name: reload firewalld
+  ansible.builtin.command: firewall-cmd --reload

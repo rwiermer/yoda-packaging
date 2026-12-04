@@ -1,0 +1,33 @@
+# Yoda with a separate public host, as in most production setups: the provider host (catalog
+# database, iRODS, portal, DavRODS) in group `yoda`, the public host (landing pages, OAI-PMH,
+# SSH inbox) in group `yoda_public`. Both get the same yoda_config; set publication.enabled,
+# urls.public and the DataCite settings there. The last play pins the SSH keys both ways.
+# ansible-playbook -i inventory yoda.deploy.multi_host -e @site.yml
+- name: Yoda provider
+  hosts: yoda
+  become: true
+  roles:
+    - yoda.deploy.repository
+    - yoda.deploy.config
+    - role: yoda.deploy.database
+      when: yoda_local_database | default(true)
+    - yoda.deploy.provider
+    - yoda.deploy.portal
+    - yoda.deploy.davrods
+
+- name: Yoda public host
+  hosts: yoda_public
+  become: true
+  roles:
+    - yoda.deploy.repository
+    - yoda.deploy.config
+    - yoda.deploy.public
+
+# The provider's key into the inbox's authorized keys, the inbox's host key into the provider's
+# known_hosts. Re-runs change nothing while the keys stay the same.
+- name: Publication keys
+  hosts: yoda:yoda_public
+  become: true
+  roles:
+    - yoda.deploy.config
+    - yoda.deploy.publication_keys

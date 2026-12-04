@@ -52,6 +52,14 @@
 	}
 }
 
+# Landing pages of published data and OAI-PMH (publication), behind Anubis. Unused otherwise.
+{$YODA_PUBLIC_FQDN:public.localhost} {
+	import tls_edge
+	reverse_proxy anubis-public:8923 {
+		import anubis
+	}
+}
+
 # Test identity provider (./yoda init --oidc). Unused otherwise.
 {$YODA_IDP_FQDN:idp.localhost} {
 	import tls_edge
