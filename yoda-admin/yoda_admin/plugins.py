@@ -57,7 +57,8 @@ BUILTIN_PLUGINS = {IRL, PY, CPP}
 POSITIONS = ("first", "before_python", "last")
 PLUGIN_TYPES = ("authentication", "network", "resource")
 KINDS = ("rule_engine", "microservice", "resource", "authentication", "network", "api")
-PLUGIN_DIR = "/usr/lib/irods/plugins"
+# Where the iRODS packages put plugins: Debian and Ubuntu, EL.
+PLUGIN_DIRS = ("/usr/lib/irods/plugins", "/usr/lib64/irods/plugins")
 # Keys of a plugin entry in yoda.yml.
 ENTRY_KEYS = {"enabled", "version", "rule_engine", "rule_engine_namespaces", "plugin_configuration"}
 # Keys whose literal value looks like a secret: they must be {secret: name}.
@@ -459,9 +460,11 @@ def install(names: List[str], dist: str, extra_files: List[str], versions: Dict[
 def missing_objects(full: Dict[str, Any]) -> List[str]:
     """Shared objects the enabled plugins need that are not installed. Empty where no iRODS
     server is installed (the portal and DavRODS read the same yoda.yml)."""
-    base = paths.p(PLUGIN_DIR)
-    if not os.path.isdir(os.path.join(base, "rule_engines")):
+    found = [d for d in PLUGIN_DIRS if os.path.isdir(os.path.join(paths.p(d), "rule_engines"))]
+    if not found:
         return []
+    plugin_dir = found[0]
+    base = paths.p(plugin_dir)
     out = []
     for p in enabled(full):
         need = list((p["catalog"] or {}).get("shared_objects") or [])
@@ -469,7 +472,7 @@ def missing_objects(full: Dict[str, Any]) -> List[str]:
             need.append(f"rule_engines/lib{p['rule_engine']['plugin_name']}.so")
         for so in dict.fromkeys(need):
             if not os.path.exists(os.path.join(base, so)):
-                out.append(f"{p['name']}: {PLUGIN_DIR}/{so} is not installed")
+                out.append(f"{p['name']}: {plugin_dir}/{so} is not installed")
     return out
 
 

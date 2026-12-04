@@ -222,6 +222,10 @@ def test_verify_finds_missing_shared_objects(cat, capsys):
         "audit-amqp: /usr/lib/irods/plugins/rule_engines/libirods_rule_engine_plugin-audit_amqp.so is not installed"]
     write(os.path.join(so, f"lib{AUDIT}.so"), "")
     assert plugins.missing_objects(full) == []
+    shutil.rmtree(paths.p("/usr/lib/irods"))                                  # EL: lib64
+    os.makedirs(paths.p("/usr/lib64/irods/plugins/rule_engines"))
+    assert plugins.missing_objects(full) == [
+        "audit-amqp: /usr/lib64/irods/plugins/rule_engines/libirods_rule_engine_plugin-audit_amqp.so is not installed"]
 
 
 def test_plugin_secrets_are_known_and_generated_when_enabled(cat):

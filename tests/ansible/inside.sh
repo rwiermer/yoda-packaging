@@ -128,7 +128,8 @@ AUDIT=irods_rule_engine_plugin-audit_amqp
 engines() { python3 -c 'import json
 print(" ".join(e["plugin_name"] for e in json.load(open("/etc/irods/server_config.json"))["plugin_configuration"]["rule_engines"]))'; }
 run -e @/tmp/extra3.json > /tmp/run7.log 2>&1 || { tail -40 /tmp/run7.log; fail "run enabling the audit plugin"; }
-[ -f /usr/lib/irods/plugins/rule_engines/lib$AUDIT.so ] || fail "audit plugin package not installed"
+ls /usr/lib*/irods/plugins/rule_engines/lib$AUDIT.so >/dev/null 2>&1 \
+  || { grep -A3 -E "TASK \[.*(plugin|iRODS server)" /tmp/run7.log | head -40; fail "audit plugin package not installed"; }
 [ "$(engines | awk '{print $1}')" = "$AUDIT" ] || fail "audit plugin not the first rule engine: $(engines)"
 grep -q "RUNNING HANDLER \[.*restart" /tmp/run7.log || fail "iRODS not restarted for the plugin"
 code="$(curl -s -u "rods:$pw" -T /tmp/up.bin -o /dev/null -w '%{http_code}' http://127.0.0.1:8081/rods/vm-audit.bin)"
