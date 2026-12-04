@@ -164,7 +164,10 @@ if [ -d /srv/repo-next ]; then
   # As if the index had aged past yoda_package_cache_valid_time since the last run.
   run --check -e yoda_package_cache_valid_time=0 > /tmp/check4.log 2>&1 || { tail -40 /tmp/check4.log; fail "check mode with an update available"; }
   grep -A1 "TASK \[.*Yoda updates within the channel" /tmp/check4.log | grep -q '^changed' \
-    || { grep -A4 "Yoda updates within" /tmp/check4.log; fail "check mode did not report the update"; }
+    || { grep -A4 -E "Yoda updates within|Package index is recent|Refresh the package index" /tmp/check4.log
+         (apt-cache policy yoda-admin || dnf -q list --showduplicates yoda-admin) 2>&1 | head -20
+         ls -l --time-style=full-iso /var/lib/apt/periodic/ /var/lib/apt/lists/ 2>/dev/null | head; date
+         fail "check mode did not report the update"; }
   [ "$(yoda-admin --version)" = "$before" ] || fail "check mode installed the update"
   pass "check mode reports the update and installs nothing"
   run -e yoda_package_cache_valid_time=0 > /tmp/run4.log 2>&1 || { tail -40 /tmp/run4.log; fail "update run"; }
