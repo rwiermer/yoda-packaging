@@ -127,6 +127,8 @@ Yoda is running. The certificate is self-signed, so the browser warns once per a
   Portal:            https://localhost
   WebDAV:            https://data.localhost  (drive mapping, rclone, Cyberduck, curl)
   Public WebDAV:     https://public.data.localhost  (anonymous, read-only)
+  Published data:    https://public.localhost  (landing pages; OAI-PMH: https://public.localhost/oai/oai?verb=Identify)
+  DataCite:          mock, registers nothing (./yoda logs datacite-mock)
   iRODS (iCommands): host localhost, port 1247, zone tempZone
 
   Sign in as:        rods (administrator)
@@ -148,7 +150,8 @@ so the research area starts empty. For something to show, add the demo content b
 
 Browsers resolve `*.localhost` to your own machine. To reach the stack from other machines, run
 `./yoda init --domain yoda.example.org` (on a fresh `config/`) and point the DNS names
-`yoda.example.org`, `data.yoda.example.org` and `public.data.yoda.example.org` at the host.
+`yoda.example.org`, `data.yoda.example.org`, `public.data.yoda.example.org` and
+`public.yoda.example.org` at the host.
 
 ### Ports
 
@@ -156,7 +159,7 @@ By default the portal and both WebDAV addresses share port 443 (told apart by th
 and iRODS uses port 1247. Each can have a host port of its own, chosen at `./yoda init`:
 
 ```sh
-./yoda init --https-port 8443 --davrods-port 8444 --davrods-anonymous-port 8445 --irods-port 11247
+./yoda init --https-port 8443 --davrods-port 8444 --davrods-anonymous-port 8445 --public-port 8446 --irods-port 11247
 ./yoda up
 ```
 
@@ -165,6 +168,7 @@ and iRODS uses port 1247. Each can have a host port of its own, chosen at `./yod
 | `--https-port` | 443 | the portal (and the test IdP with `--oidc`) |
 | `--davrods-port` | the `--https-port` | WebDAV |
 | `--davrods-anonymous-port` | the `--davrods-port` | anonymous read-only WebDAV |
+| `--public-port` | the `--https-port` | published data: landing pages and OAI-PMH |
 | `--irods-port` | 1247 | iRODS, for iCommands and other iRODS clients |
 
 `./yoda init` prints the ports, and `./yoda up` and `./yoda info` print the addresses with them.
@@ -183,6 +187,7 @@ Where they are kept, so you can change them later:
     portal: yoda.example.org:8443
     davrods: yoda.example.org:8444            # the same host name works, on another port
     davrods_anonymous: yoda.example.org:8445
+    public: yoda.example.org:8446
   ```
 
   Two URLs may share a port only if their host names differ. With one host name and three ports,
@@ -245,22 +250,50 @@ A demo walk-through, best with two browser windows (or a private window) for the
    *Reject* it to show the way back).
 5. **Vault.** Within a minute, the jobs service copies the accepted folder into
    `vault-demo-project`. Open *Vault* as `researcher` to see the archived copy, its metadata and its
-   provenance. From there the data package can be submitted for publication.
-6. **Groups.** Sign in as `groupmanager`, open *Group Manager* and add `viewer` to
+   provenance.
+6. **Publication.** In the vault, as `researcher`, choose *Submit for publication* and accept the
+   terms; as `datamanager`, *Approve* it. Within a minute the package is *Published*: it has a DOI
+   (from the DataCite mock), a landing page on <https://public.localhost> and a record in OAI-PMH.
+   `./yoda demo` publishes `experiment-01` this way too and prints its DOI and landing page.
+7. **Groups.** Sign in as `groupmanager`, open *Group Manager* and add `viewer` to
    `research-demo-lab`, or change a member's role.
-7. **WebDAV.** Mount <https://data.localhost> as a network drive (or use Cyberduck or rclone) as
+8. **WebDAV.** Mount <https://data.localhost> as a network drive (or use Cyberduck or rclone) as
    `researcher`: the same folders appear under `research-demo-project`.
 
 Things to know:
 
-- Publication to DataCite and the public landing pages need settings and accounts this quickstart
-  does not have, so the walk-through stops at the vault.
+- Published data is public and permanent in a real Yoda; in the quickstart it lives in the stack's
+  volumes and goes with `./yoda down -v`.
 - With `./yoda init --oidc`, the zone uses PAM instead of native passwords, so the demo users'
   passwords are not checked the same way and are not tested in that mode. `./yoda demo` then also adds the OIDC test
   user `researcher@yoda.test` to `research-demo-project`. Sign in with that user for the demo
   (password in `config/secrets/oidc_test_user_password`).
 - To start over with an empty zone: `./yoda down -v`, then `./yoda up` and `./yoda demo`. The
   `-v` removes all data in the stack.
+
+### Publication
+
+`./yoda init` turns publication on by default and writes it into
+`config/yoda.d/30-publication.yml`. Four more services run then:
+
+| Service | What it does |
+|---|---|
+| `public` | the public web server: landing pages and OAI-PMH (moai), behind Anubis and the TLS edge |
+| `public-harvest` | reads new metadata into the OAI-PMH database every minute |
+| `public-inbox` | the SSH inbox the provider copies landing pages and metadata to; both SSH keys are pinned |
+| `datacite-mock` | answers the DataCite REST API; it registers nothing, and its DOIs use the placeholder prefix `10.0000` |
+
+Options of `./yoda init`:
+
+- `--no-publication`: no public host and no DataCite; the vault is the end of the line.
+- `--datacite test`: real DOIs on DataCite's test system (<https://doi.test.datacite.org>, free,
+  DOIs there do not resolve). It asks for your test repository ID, prefix and password, or reads
+  them from `DATACITE_USERNAME`, `DATACITE_PREFIX` and `DATACITE_PASSWORD`. The password goes to
+  `config/secrets/datacite_password`.
+
+To turn publication off later, set `enabled: false` in `config/yoda.d/30-publication.yml` (or
+remove the file) and run `./yoda up`. Production DataCite is for real deployments, set up as in
+[configuration.md](configuration.md#publication).
 
 ### Stop and remove
 

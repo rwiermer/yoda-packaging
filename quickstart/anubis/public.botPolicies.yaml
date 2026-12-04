@@ -1,0 +1,26 @@
+# Anubis policy for the public host: landing pages of published data and OAI-PMH (quickstart
+# reference edge), after the yoda anubis role's landing page policy. Harvesters (/oai), the
+# F-UJI FAIR assessment and good crawlers pass; browsers get a light challenge once.
+bots:
+  - name: allow-index-static-and-oai
+    path_regex: ^/(?:|index\.html|static/.*|oai/.*)$
+    action: ALLOW
+  - name: f-uji-data-harvester
+    user_agent_regex: F-UJI/4\.0 \(\+https\://github\.com/pangaea-data-publisher/fuji\)
+    action: ALLOW
+  - import: (data)/bots/_deny-pathological.yaml
+  - import: (data)/bots/aggressive-brazilian-scrapers.yaml
+  - import: (data)/common/domain-fronting.yaml
+  - import: (data)/meta/ai-block-aggressive.yaml
+  - import: (data)/crawlers/_allow-good.yaml
+  - import: (data)/clients/x-firefox-ai.yaml
+  - import: (data)/common/keep-internet-working.yaml
+  - name: generic-browser
+    user_agent_regex: Mozilla|Opera
+    action: CHALLENGE
+
+dnsbl: false
+
+status_codes:
+  CHALLENGE: 200
+  DENY: 200

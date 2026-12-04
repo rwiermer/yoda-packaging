@@ -1,8 +1,11 @@
 #!/usr/bin/env bash
 # ./yoda init [--domain portal.example.org] [--oidc] [--https-port N] [--davrods-port N]
-#             [--davrods-anonymous-port N] [--irods-port N]
+#             [--davrods-anonymous-port N] [--public-port N] [--irods-port N]
+#             [--datacite mock|test] [--no-publication]
 #                                             create config/, secrets and certificates
 #                                             --oidc: sign-in with a test OIDC provider (Keycloak)
+#                                             publication: on, DOIs from a DataCite mock; --datacite
+#                                             test uses your DataCite test account (docs/quickstart.md)
 #                                             ports on the host: docs/quickstart.md, "Ports"
 # ./yoda up [--no-wait] | down | logs | admin <args>   thin wrappers around docker compose; up waits
 #                                             until the stack is healthy and prints how to sign in
@@ -34,7 +37,9 @@ edge_env() {
   local p d a idp
   p="$(url portal)"; d="$(url davrods)"; a="$(url davrods_anonymous)"; a="${a:-$d}"
   idp="$( (. config/oidc/edge.env 2>/dev/null && echo "${YODA_IDP_FQDN:-}") || true)"; idp="${idp:-idp.$(hostof "$p"):$(portof "$p")}"
+  pub="$(url public)"; pub="${pub:-public.$(hostof "$p")}"
   export YODA_PORTAL_FQDN="$p" YODA_DAVRODS_FQDN="$d" YODA_DAVRODS_ANONYMOUS_FQDN="$a" YODA_IDP_FQDN="$idp" \
+    YODA_PUBLIC_FQDN="$pub" YODA_PUBLIC_HOST="$(hostof "$pub")" YODA_PUBLIC_PORT="$(portof "$pub")" \
     YODA_PORTAL_HOST="$(hostof "$p")" YODA_DAVRODS_ANONYMOUS_HOST="$(hostof "$a")" \
     YODA_PORTAL_PORT="$(portof "$p")" YODA_DAVRODS_PORT="$(portof "$d")" \
     YODA_DAVRODS_ANONYMOUS_PORT="$(portof "$a")" YODA_IDP_PORT="$(portof "$idp")"
@@ -42,6 +47,21 @@ edge_env() {
 }
 # Every command (compose, logs, dev ...) sees the same ports, so a recreated edge keeps them.
 if [ -e config/yoda.yml ]; then edge_env; fi
+# Publication (config/yoda.d/30-publication.yml, written by ./yoda init) runs the public host
+# and, with datacite.mode mock, the DataCite mock: compose profiles of their own.
+PUBCONF=config/yoda.d/30-publication.yml
+publication_on() { [ -f "$PUBCONF" ] && grep -q '^  enabled: true' "$PUBCONF"; }
+# Every compose command below (up, logs, ps, ./yoda compose ...) sees the same services.
+profiles() {
+  local p=()
+  [ -d config/oidc ] && p+=(oidc)
+  if publication_on; then
+    p+=(publication)
+    grep -q '^  mode: mock' "$PUBCONF" && p+=(datacite-mock)
+  fi
+  (IFS=,; printf '%s' "${p[*]-}")
+}
+if [ -e config/yoda.yml ] && [ -z "${COMPOSE_PROFILES:-}" ]; then COMPOSE_PROFILES="$(profiles)"; export COMPOSE_PROFILES; fi
 # Where to go once the stack runs, from config/yoda.yml and config/ports.env.
 info() {
   local st
@@ -53,6 +73,10 @@ info() {
   echo "  Portal:            https://$(url portal)"
   echo "  WebDAV:            https://$(url davrods)  (drive mapping, rclone, Cyberduck, curl)"
   echo "  Public WebDAV:     https://$(url davrods_anonymous)  (anonymous, read-only)"
+  if publication_on; then
+    echo "  Published data:    https://$(url public)  (landing pages; OAI-PMH: https://$(url public)/oai/oai?verb=Identify)"
+    if grep -q '^  mode: mock' "$PUBCONF"; then echo "  DataCite:          mock, registers nothing (./yoda logs datacite-mock)"; fi
+  fi
   echo "  iRODS (iCommands): host $(hostof "$(url portal)"), port ${YODA_IRODS_PORT:-1247}, zone $(awk '/^zone:/{z=1; next} z && $1=="name:" {print $2; exit}' config/yoda.yml)"
   echo
   echo "  Sign in as:        rods (administrator)"
@@ -73,9 +97,9 @@ info() {
 
 case "$cmd" in
 init)
-  DOMAIN=localhost; OIDC=
+  DOMAIN=localhost; OIDC=; PUBLICATION=1; DATACITE=mock
   # YODA_HTTPS_PORT: the earlier way to move the edge off 443, still the default of --https-port.
-  PORT="${YODA_HTTPS_PORT:-443}"; DAV_PORT=; ANON_PORT=; IRODS_PORT=1247
+  PORT="${YODA_HTTPS_PORT:-443}"; DAV_PORT=; ANON_PORT=; PUB_PORT=; IRODS_PORT=1247
   isport() { [[ "$2" =~ ^[0-9]+$ ]] && [ "$2" -ge 1 ] && [ "$2" -le 65535 ] || { echo "$1 needs a port number (1-65535), not '$2'"; exit 2; }; }
   while [ $# -gt 0 ]; do case "$1" in
     --domain) DOMAIN="$2"; shift 2 ;;
@@ -84,13 +108,24 @@ init)
     --davrods-port) isport "$1" "${2:-}"; DAV_PORT="$2"; shift 2 ;;
     --davrods-anonymous-port) isport "$1" "${2:-}"; ANON_PORT="$2"; shift 2 ;;
     --irods-port) isport "$1" "${2:-}"; IRODS_PORT="$2"; shift 2 ;;
+    --public-port) isport "$1" "${2:-}"; PUB_PORT="$2"; shift 2 ;;
+    --no-publication) PUBLICATION=; shift ;;
+    --datacite) case "${2:-}" in mock|test) DATACITE="$2" ;; *) echo "--datacite needs mock or test"; exit 2 ;; esac; shift 2 ;;
     *) echo "unknown option $1"; exit 2 ;; esac; done
-  DAV_PORT="${DAV_PORT:-$PORT}"; ANON_PORT="${ANON_PORT:-$DAV_PORT}"
+  DAV_PORT="${DAV_PORT:-$PORT}"; ANON_PORT="${ANON_PORT:-$DAV_PORT}"; PUB_PORT="${PUB_PORT:-$PORT}"
+  if [ -n "$PUBLICATION" ] && [ "$DATACITE" = test ]; then
+    # A DataCite test account (https://doi.test.datacite.org). DATACITE_USERNAME, DATACITE_PREFIX
+    # and DATACITE_PASSWORD answer the questions without a terminal (CI).
+    [ -n "${DATACITE_USERNAME:-}" ] || read -r -p "DataCite test repository ID (e.g. ABC.YODA): " DATACITE_USERNAME
+    [ -n "${DATACITE_PREFIX:-}" ] || read -r -p "DataCite test prefix (e.g. 10.80123): " DATACITE_PREFIX
+    [ -n "${DATACITE_PASSWORD:-}" ] || { read -r -s -p "DataCite test repository password: " DATACITE_PASSWORD; echo; }
+    [[ "$DATACITE_PREFIX" =~ ^10\.[0-9]+$ ]] || { echo "the prefix looks like 10.12345, not '$DATACITE_PREFIX'"; exit 2; }
+  fi
   sfx() { [ "$1" = 443 ] || printf ':%s' "$1"; }
   if [ -e config/yoda.yml ]; then echo "config/ exists; not overwriting"; exit 1; fi
   mkdir -p config/yoda.d config/secrets config/tls
   sed -e "s/@DOMAIN@/$DOMAIN/g" -e "s/@PORTAL_PORT@/$(sfx "$PORT")/" -e "s/@DAVRODS_PORT@/$(sfx "$DAV_PORT")/" \
-    -e "s/@ANONYMOUS_PORT@/$(sfx "$ANON_PORT")/" yoda.yml.example > config/yoda.yml
+    -e "s/@ANONYMOUS_PORT@/$(sfx "$ANON_PORT")/" -e "s/@PUBLIC_PORT@/$(sfx "$PUB_PORT")/" yoda.yml.example > config/yoda.yml
   printf '# Host port of iRODS; the portal and WebDAV ports are in urls: in yoda.yml.\nYODA_IRODS_PORT=%s\n' \
     "$IRODS_PORT" > config/ports.env
   # Secrets and a private CA for the iRODS TLS link, made with the tools inside the image.
@@ -111,7 +146,44 @@ init)
     chown 10001:10001 /etc/yoda/secrets/flask_secret_key && chmod 0600 /etc/yoda/secrets/flask_secret_key
     # Anubis signs its challenge cookies with this key (runs as UID 1000), so they survive restarts.
     openssl rand -hex 32 > /etc/yoda/secrets/anubis_key
-    chown 1000:1000 /etc/yoda/secrets/anubis_key && chmod 0600 /etc/yoda/secrets/anubis_key'
+    chown 1000:1000 /etc/yoda/secrets/anubis_key && chmod 0600 /etc/yoda/secrets/anubis_key
+    # Publication: the provider signs in to the inbox with publication_ssh_key; the inbox
+    # (yoda-public, UID 10003) proves itself with public_inbox_host_key. Both public halves go
+    # into config/yoda.d/30-publication.yml, so the pair is pinned both ways.
+    chown 10003:10003 /etc/yoda/secrets/public_inbox_host_key && chmod 0600 /etc/yoda/secrets/public_inbox_host_key
+    yoda-admin publication pubkey > /etc/yoda/tls/publication.pub
+    yoda-admin publication hostkey > /etc/yoda/tls/inbox_host_key.pub'
+  if [ -n "$PUBLICATION" ]; then
+    if [ "$DATACITE" = test ]; then
+      prefix="$DATACITE_PREFIX"; dc="  mode: test
+  username: \"$DATACITE_USERNAME\"
+  publisher: Yoda quickstart"
+      ( umask 077; printf '%s\n' "$DATACITE_PASSWORD" > config/secrets/datacite_password )
+    else
+      # A placeholder prefix: the mock registers nothing, so these DOIs never resolve.
+      prefix=10.0000; dc="  mode: mock
+  publisher: Yoda quickstart"
+    fi
+    cat > "$PUBCONF" <<PUB
+# Publication (./yoda init). Remove this file, or set enabled: false, and ./yoda up to turn it off.
+# The provider copies landing pages and metadata over SSH to public-inbox; both keys are pinned.
+instance:
+  datacite_prefix: "$prefix"
+publication:
+  enabled: true
+  public_host: public-inbox
+  public_ssh_port: 2222
+  public_host_key: "$(cat config/tls/inbox_host_key.pub)"
+datacite:
+$dc
+public:
+  listen: 0.0.0.0:8080
+  trusted_proxies: ["172.16.0.0/12", "192.168.0.0/16", "10.0.0.0/8"]
+  oai_repository_name: Yoda quickstart
+  inbox_authorized_keys: ["$(cat config/tls/publication.pub)"]
+PUB
+  fi
+  rm -f config/tls/publication.pub config/tls/inbox_host_key.pub
   if [ -n "$OIDC" ]; then
     # External URLs carry the port when the edge is not on 443.
     SFX="$(sfx "$PORT")"
@@ -136,16 +208,18 @@ init)
     echo "OIDC: test IdP https://$IDP$SFX, user researcher@$MAILDOMAIN, password in config/secrets/oidc_test_user_password"
   fi
   echo "config/ created for $DOMAIN. Review config/yoda.yml, then: ./yoda up"
-  echo "Host ports: portal $PORT, WebDAV $DAV_PORT, anonymous WebDAV $ANON_PORT, iRODS $IRODS_PORT"
+  echo "Host ports: portal $PORT, WebDAV $DAV_PORT, anonymous WebDAV $ANON_PORT, published data $PUB_PORT, iRODS $IRODS_PORT"
+  if [ -n "$PUBLICATION" ]; then echo "Publication: on, DataCite $DATACITE (config/yoda.d/30-publication.yml)"; fi
   echo "Admin password (iRODS user rods): config/secrets/irods_admin_password"
   ;;
 up)
   need_config
   wait=(--wait --wait-timeout 600)
   args=(); for a in "$@"; do if [ "$a" = --no-wait ]; then wait=(); else args+=("$a"); fi; done
-  prof=(); [ -d config/oidc ] && prof=(--profile oidc)
-  # The portal always mounts this secret; it stays empty without OIDC.
+  prof=()
+  # The portal always mounts this secret; it stays empty without OIDC. Same for the inbox key.
   [ -e config/secrets/oidc_client_secret ] || install -m 0600 /dev/null config/secrets/oidc_client_secret
+  [ -e config/secrets/public_inbox_host_key ] || install -m 0600 /dev/null config/secrets/public_inbox_host_key
   if [ ${#wait[@]} -gt 0 ]; then echo "Starting Yoda. The first start bootstraps the zone and takes a minute or two."; fi
   # Each container renders its configuration from yoda.yml at start, and Compose does not see a
   # change in a mounted file: restart them when yoda.yml or yoda.d/ changed since the last up.
@@ -154,7 +228,8 @@ up)
   docker compose ${prof[@]+"${prof[@]}"} up -d ${wait[@]+"${wait[@]}"} ${args[@]+"${args[@]}"}
   if [ -n "$running" ] && [ "$(cat config/.applied 2>/dev/null)" != "$sum" ]; then
     echo "config/yoda.yml changed: restarting the services that render it"
-    docker compose restart provider jobs portal davrods >/dev/null
+    svc=(provider jobs portal davrods); publication_on && svc+=(public public-harvest public-inbox)
+    docker compose ${prof[@]+"${prof[@]}"} restart "${svc[@]}" >/dev/null
     [ ${#wait[@]} -eq 0 ] || docker compose up -d ${wait[@]+"${wait[@]}"} >/dev/null
   fi
   printf '%s\n' "$sum" > config/.applied
@@ -170,8 +245,14 @@ demo)
   oidc_user=; [ -d config/oidc ] && oidc_user=researcher@yoda.test
   docker compose exec -T -u irods -e DEMO_PW="$(cat config/demo_user_password)" -e OIDC_USER="$oidc_user" \
     provider bash -s < demo/seed.sh
+  if publication_on; then
+    docker compose exec -T -u irods -e DEMO_PW="$(cat config/demo_user_password)" provider bash -s < demo/publish.sh
+    # Load the metadata into moai now, instead of at the next 5-minute harvest.
+    docker compose exec -T public-harvest yoda-admin public harvest >/dev/null
+    echo "  OAI-PMH: https://$(url public)/oai/oai?verb=ListRecords&metadataPrefix=oai_datacite"
+  fi
   info ;;
-down)  docker compose --profile oidc down "$@" ;;
+down)  docker compose --profile oidc --profile publication --profile datacite-mock down "$@" ;;
 logs)  docker compose logs -f "$@" ;;
 admin) docker compose exec -u irods provider yoda-admin "$@" ;;
 compose) docker compose "$@" ;;

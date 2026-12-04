@@ -1,5 +1,5 @@
 # Yoda quickstart: one host, sensible defaults. Run ./yoda init first.
-# Core images: yoda-provider, yoda-portal, yoda-davrods (built from the deb packages).
+# Core images: yoda-provider, yoda-portal, yoda-davrods, yoda-public (built from the deb packages).
 # Reference components: PostgreSQL, Caddy (TLS edge), Anubis (bot protection). Swap any of them for your own;
 # the contract each must meet is in the design doc, section 8.
 name: yoda
@@ -121,6 +121,83 @@ services:
     security_opt: ["no-new-privileges:true"]
     restart: unless-stopped
 
+  # Publication (compose profile publication; ./yoda up enables it when config/yoda.yml turns
+  # publication on). The provider copies landing pages and metadata over SSH to public-inbox;
+  # public serves them with moai (OAI-PMH); public-harvest loads new metadata into moai.
+  public:
+    image: ${YODA_REGISTRY:-}yoda-public:${YODA_VERSION:-2.1.4}
+    profiles: [publication]
+    environment: {YODA_ROLE: web}
+    read_only: true
+    tmpfs: ["/tmp:exec,mode=1777"]   # mod_wsgi-express writes and runs its apachectl here
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    volumes:
+      - ./config/yoda.yml:/etc/yoda/yoda.yml:ro
+      - ./config/yoda.d:/etc/yoda/yoda.d:ro
+      - landingpages:/var/www/landingpages
+      - public-db:/var/lib/yoda/public
+      - public-generated:/etc/yoda/generated/public
+    restart: unless-stopped
+
+  public-harvest:
+    image: ${YODA_REGISTRY:-}yoda-public:${YODA_VERSION:-2.1.4}
+    profiles: [publication]
+    environment: {YODA_ROLE: harvest}
+    read_only: true
+    tmpfs: ["/tmp"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    volumes:
+      - ./config/yoda.yml:/etc/yoda/yoda.yml:ro
+      - ./config/yoda.d:/etc/yoda/yoda.d:ro
+      - moai-metadata:/var/www/moai/metadata:ro
+      - public-db:/var/lib/yoda/public
+      - public-harvest-generated:/etc/yoda/generated/public
+    restart: unless-stopped
+
+  public-inbox:
+    image: ${YODA_REGISTRY:-}yoda-public:${YODA_VERSION:-2.1.4}
+    profiles: [publication]
+    environment: {YODA_ROLE: inbox}
+    read_only: true
+    tmpfs: ["/tmp"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    volumes:
+      - ./config/yoda.yml:/etc/yoda/yoda.yml:ro
+      - ./config/yoda.d:/etc/yoda/yoda.d:ro
+      - landingpages:/var/www/landingpages
+      - moai-metadata:/var/www/moai/metadata
+      - public-inbox-generated:/etc/yoda/generated/public
+    secrets: [public_inbox_host_key]
+    restart: unless-stopped
+
+  # Answers the DataCite REST calls of the ruleset and registers nothing (datacite.mode: mock).
+  # Its log shows each call: ./yoda logs datacite-mock
+  datacite-mock:
+    image: ${YODA_REGISTRY:-}yoda-datacite-mock:${YODA_VERSION:-2.1.4}
+    profiles: [datacite-mock]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+
+  anubis-public:
+    image: *anubis
+    profiles: [publication]
+    environment:
+      <<: *anubis-env
+      TARGET: http://public:8080
+      POLICY_FNAME: /etc/anubis/public.botPolicies.yaml
+      REDIRECT_DOMAINS: ${YODA_PUBLIC_HOST:-public.localhost}
+    volumes: ["./anubis:/etc/anubis:ro"]
+    secrets: [anubis_key]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+
   # Test identity provider for `./yoda init --oidc` (compose profile oidc). Development mode:
   # replace it with your organisation's IdP in production.
   keycloak:
@@ -147,6 +224,7 @@ services:
       - "${YODA_DAVRODS_PORT:-443}:${YODA_DAVRODS_PORT:-443}"
       - "${YODA_DAVRODS_ANONYMOUS_PORT:-443}:${YODA_DAVRODS_ANONYMOUS_PORT:-443}"
       - "${YODA_IDP_PORT:-443}:${YODA_IDP_PORT:-443}"
+      - "${YODA_PUBLIC_PORT:-443}:${YODA_PUBLIC_PORT:-443}"
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy:/data
@@ -155,17 +233,23 @@ services:
       YODA_DAVRODS_FQDN: ${YODA_DAVRODS_FQDN:-data.localhost}
       YODA_DAVRODS_ANONYMOUS_FQDN: ${YODA_DAVRODS_ANONYMOUS_FQDN:-public.data.localhost}
       YODA_IDP_FQDN: ${YODA_IDP_FQDN:-idp.localhost}
+      YODA_PUBLIC_FQDN: ${YODA_PUBLIC_FQDN:-public.localhost}
     restart: unless-stopped
 
 networks:
   default:
     ipam:
-      config: [{subnet: 172.31.250.0/24}]
+      # Containers get addresses from the upper half; the lower half is for fixed addresses
+      # (davrods), so a container that starts first can never take one.
+      config: [{subnet: 172.31.250.0/24, ip_range: 172.31.250.128/25}]
 
 secrets:
   icat_db_password: {file: ./config/secrets/icat_db_password}
   flask_secret_key: {file: ./config/secrets/flask_secret_key}
   anubis_key: {file: ./config/secrets/anubis_key}
   oidc_client_secret: {file: ./config/secrets/oidc_client_secret}
+  public_inbox_host_key: {file: ./config/secrets/public_inbox_host_key}
 
-volumes: {db: {}, vault: {}, ruleset-data: {}, portal: {}, portal-generated: {}, davrods: {}, davrods-generated: {}, caddy: {}}
+volumes: {db: {}, vault: {}, ruleset-data: {}, portal: {}, portal-generated: {}, davrods: {}, davrods-generated: {}, caddy: {},
+          landingpages: {}, moai-metadata: {}, public-db: {}, public-generated: {}, public-harvest-generated: {},
+          public-inbox-generated: {}}
