@@ -148,6 +148,9 @@ services:
     image: ${YODA_REGISTRY:-}yoda-public:${YODA_VERSION:-2.1.4}
     profiles: [publication]
     environment: {YODA_ROLE: harvest}
+    # After public: containers that share a new volume fill it from the image at the same time
+    # otherwise, and Docker fails with "mkdir ...: file exists" (landingpages/static).
+    depends_on: [public]
     read_only: true
     tmpfs: ["/tmp"]
     cap_drop: [ALL]
@@ -164,6 +167,9 @@ services:
     image: ${YODA_REGISTRY:-}yoda-public:${YODA_VERSION:-2.1.4}
     profiles: [publication]
     environment: {YODA_ROLE: inbox}
+    # After public: containers that share a new volume fill it from the image at the same time
+    # otherwise, and Docker fails with "mkdir ...: file exists" (landingpages/static).
+    depends_on: [public]
     read_only: true
     tmpfs: ["/tmp"]
     cap_drop: [ALL]

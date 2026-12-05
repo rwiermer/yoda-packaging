@@ -1,5 +1,10 @@
 # Yoda packaging: user manual
 
+> **Unofficial prototype.** This repository is not an official part of Yoda and is not supported
+> by the Yoda development team at Utrecht University. It is a prototype: interfaces, packages and
+> configuration may still change without notice. For a supported Yoda, use the upstream
+> [Yoda](https://github.com/UtrechtUniversity/yoda) repository and its Ansible playbook.
+
 This manual covers running Yoda from the packages, images and Ansible collection in this
 repository. Read the first two chapters in order; after that, go to the chapter for the way you
 run Yoda. Each chapter is one file in `docs/`, and the reference chapters are shared, so nothing

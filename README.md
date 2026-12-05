@@ -8,6 +8,11 @@ unchanged ("stock Yoda" on stock iRODS 5); nothing here forks the Yoda code.
 This repository runs next to the upstream Ansible playbook for now. It may later replace
 the deployment part of the main Yoda repository.
 
+> **Unofficial prototype.** This repository is not an official part of Yoda and is not supported
+> by the Yoda development team at Utrecht University. It is a prototype: interfaces, packages and
+> configuration may still change without notice. For a supported Yoda, use the upstream
+> [Yoda](https://github.com/UtrechtUniversity/yoda) repository and its Ansible playbook.
+
 Status: prototype, packaging Yoda v2.1.4 on iRODS 5.0.2. Design: [Yoda as packages and containers](https://claude.ai/artifact/AnnBNM8GnGLmZRQvrU4x4E).
 
 ## Start here
