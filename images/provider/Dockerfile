@@ -24,8 +24,6 @@ RUN --mount=type=secret,id=extra_ca,required=false \
         irods-runtime=${IRODS_VERSION}-0~noble irods-icommands=${IRODS_VERSION}-0~noble \
         irods-server=${IRODS_VERSION}-0~noble irods-database-plugin-postgres=${IRODS_VERSION}-0~noble \
         irods-rule-engine-plugin-python=${IRODS_PLUGIN_VERSION}-0+${IRODS_VERSION}~noble >/dev/null && \
-    printf '[PostgreSQL]\nDescription=PostgreSQL\nDriver=/usr/lib/x86_64-linux-gnu/odbc/psqlodbcw.so\n' > /tmp/odbc.txt && \
-    odbcinst -i -d -r < /tmp/odbc.txt >/dev/null && rm /tmp/odbc.txt && \
     rm -rf /var/lib/apt/lists/* "$CA"
 
 # The Yoda core, from the same packages the VM flavor installs. Then the plugins of the catalog

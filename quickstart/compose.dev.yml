@@ -14,7 +14,6 @@ services:
       - ${YODA_DEV_RULESET:?run ./yoda dev up}:/usr/share/yoda/ruleset:ro
       - ../images/provider/entrypoint.sh:/usr/lib/yoda/provider/entrypoint.sh:ro
       - ../pkg/ruleset/core.py:/usr/share/yoda/ruleset-irods/core.py:ro
-      - ../pkg/ruleset/provider-config.py:/usr/lib/yoda/provider/provider-config.py:ro
       - ../pkg/ruleset/yoda-ruleset-enable:/usr/sbin/yoda-ruleset-enable:ro
       # On the ruleset's sys.path (core.py): debugpy (./yoda dev debugpy) and a yoda_site.py of your own.
       - ./config/dev/python:/etc/yoda/rules.d:ro
@@ -25,7 +24,6 @@ services:
       - *admin
       - ${YODA_DEV_RULESET:?run ./yoda dev up}:/usr/share/yoda/ruleset:ro
       - ../images/provider/entrypoint.sh:/usr/lib/yoda/provider/entrypoint.sh:ro
-      - ../pkg/ruleset/provider-config.py:/usr/lib/yoda/provider/provider-config.py:ro
 
   portal:
     volumes:

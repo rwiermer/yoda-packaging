@@ -65,7 +65,7 @@ packaged code, run `./yoda dev off`.
 | Portal templates | nothing | the next request (`TEMPLATES_AUTO_RELOAD`) |
 | Portal static files (CSS, JS) | nothing (rebuild a JS bundle with `npm` as upstream describes) | the next request |
 | `yoda-admin` (`yoda-admin/yoda_admin/`) | nothing for commands (`./yoda admin ...`). For what runs at container start, such as rendering: `./yoda compose restart <service>` | the next command or restart |
-| `images/provider/entrypoint.sh`, `pkg/ruleset/provider-config.py`, `pkg/ruleset/yoda-ruleset-enable` | `./yoda compose restart provider` | the restart |
+| `images/provider/entrypoint.sh`, `pkg/ruleset/yoda-ruleset-enable` | `./yoda compose restart provider` | the restart |
 | `pkg/ruleset/core.py` | nothing | the next iRODS connection |
 | `config/yoda.yml` | `./yoda compose restart provider jobs portal davrods` | the restart (each container renders its config at start) |
 | Ruleset `requirements.txt`, portal `requirements.txt`, iRODS version | rebuild the packages and images (see below) | the new images |

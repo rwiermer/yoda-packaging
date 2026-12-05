@@ -10,7 +10,7 @@ from typing import Any, Dict, List
 
 import yaml
 
-from . import __version__, check, davrods, jobs, paths, plugins, portal, public, render, secrets, zone
+from . import __version__, check, davrods, jobs, paths, plugins, portal, provider, public, render, secrets, zone
 from . import config as cfgmod
 
 
@@ -323,6 +323,17 @@ def main(argv: List[str] = None) -> int:
     sset.add_argument("--check", action="store_true", help="change nothing; report whether it differs")
     ss.add_parser("list")
 
+    pv = sub.add_parser("provider", help="set up iRODS on the provider (container entrypoint and Ansible)")
+    pvs = pv.add_subparsers(dest="action", required=True)
+    pvu = pvs.add_parser("setup", help="setup_irods.py on an empty catalog, or the files it writes for an existing zone")
+    pvu.add_argument("--stateless", action="store_true",
+                     help="containers: ignore an existing server_config.json and let the catalog decide")
+    pvu.add_argument("--check", action="store_true", help="change nothing; print what would change")
+    pvu.add_argument("--wait-db", type=int, default=120, metavar="SECS", help="wait this long for PostgreSQL")
+    pvs.add_parser("environment", help="write the service account's irods_environment.json")
+    pvl = pvs.add_parser("login", help="iinit as the service account, retrying until the server answers")
+    pvl.add_argument("--wait", type=int, default=120, metavar="SECS")
+
     z = sub.add_parser("zone", help="bootstrap and migrate the iRODS zone (run as the iRODS service account)")
     zs = z.add_subparsers(dest="action", required=True)
     zs.add_parser("status")
@@ -415,6 +426,21 @@ def main(argv: List[str] = None) -> int:
                 where = secrets.path_of(name)
                 print(f"{name:26} {'set' if where else '-':4} {desc}")
         return 0
+
+    if a.cmd == "provider":
+        full = cfgmod.with_defaults(_load(a))
+        try:
+            if a.action == "setup":
+                changed = provider.setup(full, stateless=a.stateless, check=a.check, wait_db=a.wait_db)
+                print("changed: " + (", ".join(changed) or "none"))
+            elif a.action == "environment":
+                print(f"wrote {provider.write_environment(full)}")
+            else:
+                provider.login(full, a.wait)
+            return 0
+        except provider.ProviderError as e:
+            print(f"error: {e}", file=sys.stderr)
+            return 1
 
     if a.cmd == "zone":
         full = cfgmod.with_defaults(_load(a))
