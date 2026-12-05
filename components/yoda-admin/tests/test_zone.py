@@ -275,3 +275,16 @@ def test_extension_denied_says_what_to_do(irods):
     with pytest.raises(zone.ZoneError, match="CREATE EXTENSION pg_trgm.*yoda_indexes: false"):
         zone.upgrade(cfgmod.with_defaults({}))
     assert ("/tempZone", zone.LOCK_ATTR) not in irods.avus
+
+
+def test_unreadable_secret_falls_back_to_server_config(irods, monkeypatch):
+    import json
+    from yoda_admin import secrets
+
+    def denied(name):
+        raise PermissionError(13, "Permission denied", name)
+    monkeypatch.setattr(secrets, "read", denied)
+    write(paths.p("/etc/irods/server_config.json"),
+          json.dumps({"plugin_configuration": {"database": {"password": "fromcfg"}}}))
+    zone.upgrade(cfgmod.with_defaults({}))
+    assert irods.pg_env["PGPASSWORD"] == "fromcfg"

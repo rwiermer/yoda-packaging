@@ -392,7 +392,10 @@ def _catalog_password() -> Optional[str]:
     """The catalog password: the secret (root, containers), else the copy iRODS itself reads in
     server_config.json (zone upgrade runs as the iRODS service account, the secret is root's)."""
     from . import secrets
-    pw = secrets.read("icat_db_password")
+    try:
+        pw = secrets.read("icat_db_password")
+    except OSError:      # present but root's (0600): the usual case as the service account
+        pw = None
     if pw:
         return pw
     try:
