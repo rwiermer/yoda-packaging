@@ -23,7 +23,7 @@ portal virtualenv, the TLS edge and the configuration that `yoda-admin` renders 
 
 ```sh
 cd quickstart
-./yoda init --registry ghcr.io/rwiermer --version 2.1.4   # config/: yoda.yml, secrets, TLS; released images
+./yoda init --registry ghcr.io/rwiermer   # config/: yoda.yml, secrets, TLS; released images
 ./yoda dev up               # clones the pinned ruleset and portal into src/, starts the stack
 ```
 
