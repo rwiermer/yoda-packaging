@@ -1,5 +1,10 @@
 # yoda.deploy
 
+> **Unofficial prototype.** This collection is not an official part of Yoda and is not supported
+> by the Yoda development team at Utrecht University. It is a prototype: interfaces, packages and
+> configuration may still change without notice. For a supported Yoda, use the upstream
+> [Yoda](https://github.com/UtrechtUniversity/yoda) repository and its Ansible playbook.
+
 Installs Yoda on Ubuntu 24.04 and EL9 hosts from the yoda-packaging package repository: the
 catalog database, the iRODS provider with the Yoda ruleset, the portal, DavRODS and the public
 host for publication. The roles install packages, write `/etc/yoda` and enable services; every

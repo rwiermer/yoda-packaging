@@ -235,5 +235,5 @@ jobs:
           FULL: ${{ needs.meta.outputs.full }}
         run: |
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
-            --title "Yoda $FULL" --notes "Packages, SBOMs and image digests for Yoda $FULL. Install from the signed repositories; see README." \
+            --title "Yoda $FULL" --notes "Unofficial prototype, not supported by the Yoda development team. Packages, SBOMs and image digests for Yoda $FULL. Install from the signed repositories; see README." \
             out/*

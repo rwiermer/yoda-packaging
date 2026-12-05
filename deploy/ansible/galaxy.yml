@@ -3,7 +3,7 @@ name: deploy
 version: 2.1.4
 readme: README.md
 authors: [yoda-packaging project]
-description: Install Yoda on virtual machines from the yoda-packaging deb/rpm repository.
+description: Unofficial prototype, not supported by the Yoda team. Install Yoda on virtual machines from the yoda-packaging deb/rpm repository.
 license: [GPL-3.0-only]
 tags: [yoda, irods, research_data]
 dependencies: {}

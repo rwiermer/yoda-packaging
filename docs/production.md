@@ -5,13 +5,18 @@ the Ansible collection ([ansible.md](ansible.md)) or the images ([images.md](ima
 quickstart is not a production setup: it runs every component on one Docker host with test
 certificates and generated secrets.
 
+> **Read this first.** This packaging is an unofficial prototype, not supported by the Yoda
+> development team. Running a production zone on it means your team supports it: test every
+> release on a test zone, keep the upstream Yoda playbook as your fallback, and report problems
+> here, not to the Yoda team.
+
 ## Topology
 
 | Layout | Hosts | Status |
 |---|---|---|
 | One host | provider (iRODS, catalog database, jobs), portal, DavRODS and, with publication, the public host on one VM | tested in CI (`single_host`) |
 | Separate public host | the provider VM as above, the public host (landing pages, OAI-PMH, SSH inbox) on its own VM, usually in a DMZ | tested in CI (`multi_host`) |
-| External catalog database | either layout with the catalog on your PostgreSQL service (`yoda_local_database: false`) | supported; the database is yours to run |
+| External catalog database | either layout with the catalog on your PostgreSQL service (`yoda_local_database: false`) | works; the database is yours to run |
 | Portal or DavRODS on other hosts | the packages install per host and read the same `yoda.yml` | possible, not tested |
 | iRODS consumer (resource) servers | | not part of this packaging yet |
 
