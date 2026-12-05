@@ -110,13 +110,16 @@ n="$(runuser -u postgres -- psql -d ICAT -tAc "SELECT count(*) FROM pg_index i J
 [ "$(runuser -u postgres -- psql -d postgres -tAc "SELECT rolpassword LIKE 'SCRAM-SHA-256\$%' FROM pg_authid WHERE rolname = 'irods'")" = t ] \
   || fail "catalog password not stored as scram-sha-256"
 if command -v apt-get >/dev/null; then
-  apt-cache policy irods-runtime | grep -q 'Candidate: '"$(dpkg-query -W -f '${Version}' irods-runtime)" || fail "irods-runtime not held"
+  pol="$(apt-cache policy irods-runtime)"     # not piped into grep -q: SIGPIPE under pipefail
+  grep -q "Candidate: $(dpkg-query -W -f '${Version}' irods-runtime)\$" <<<"$pol" && [ -f /etc/apt/preferences.d/yoda-irods.pref ] \
+    || { echo "$pol"; fail "irods-runtime not held"; }
 else
-  grep -q '^irods-runtime-0:' /etc/dnf/plugins/versionlock.list && dnf -q versionlock list | grep -q irods-runtime || fail "irods-runtime not held"
+  grep -q '^irods-runtime-0:' /etc/dnf/plugins/versionlock.list && grep -q irods-runtime <<<"$(dnf -q versionlock list)" \
+    || fail "irods-runtime not held"
 fi
 for u in yoda-portal yoda-davrods yoda-jobs yoda-moai; do
   [ "$(systemctl show -p UMask --value "$u")" = 0027 ] || fail "$u: UMask"
-  systemd-analyze security "$u" 2>/dev/null | tail -1
+  systemd-analyze security "$u" 2>/dev/null | tail -1 || true
 done
 pass "catalog indexes, scram-sha-256, iRODS held, unit sandboxes"
 
