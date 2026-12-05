@@ -22,7 +22,7 @@ portal virtualenv, the TLS edge and the configuration that `yoda-admin` renders 
 ## One-time setup
 
 ```sh
-cd quickstart
+cd deploy/quickstart
 ./yoda init --registry ghcr.io/rwiermer   # config/: yoda.yml, secrets, TLS; released images
 ./yoda dev up               # clones the pinned ruleset and portal into src/, starts the stack
 ```
@@ -33,7 +33,7 @@ vendored Python packages), build them instead: `build/build-packages.sh noble &&
 then `./yoda init` without `--registry` ([quickstart.md](quickstart.md#get-the-images)).
 
 `./yoda dev up` clones `yoda-ruleset` and `yoda-portal` at the refs pinned in `versions.env` into
-`quickstart/src/` (git-ignored). If you already have clones, point to them instead:
+`deploy/quickstart/src/` (git-ignored). If you already have clones, point to them instead:
 
 ```sh
 ./yoda dev up --ruleset ~/src/yoda-ruleset --portal ~/src/yoda-portal
@@ -52,7 +52,7 @@ but in place. It compiles `rules-uu.re`, links `rules_uu.cfg` and `flask.cfg` to
 git (`VERSION` is added to `.git/info/exclude`), so `git status` stays clean.
 
 Development mode is remembered in `config/dev.env`. After that, `./yoda up`, `logs`, `admin`
-and `compose` all use the development override (`quickstart/compose.dev.yml`). To go back to the
+and `compose` all use the development override (`deploy/quickstart/compose.dev.yml`). To go back to the
 packaged code, run `./yoda dev off`.
 
 ## The edit loop
@@ -64,9 +64,9 @@ packaged code, run `./yoda dev off`.
 | Portal Python | nothing | about 1 s. mod_wsgi restarts the portal process (`--reload-on-changes`), and you need to sign in again. |
 | Portal templates | nothing | the next request (`TEMPLATES_AUTO_RELOAD`) |
 | Portal static files (CSS, JS) | nothing (rebuild a JS bundle with `npm` as upstream describes) | the next request |
-| `yoda-admin` (`yoda-admin/yoda_admin/`) | nothing for commands (`./yoda admin ...`). For what runs at container start, such as rendering: `./yoda compose restart <service>` | the next command or restart |
-| `images/provider/entrypoint.sh`, `pkg/ruleset/yoda-ruleset-enable` | `./yoda compose restart provider` | the restart |
-| `pkg/ruleset/core.py` | nothing | the next iRODS connection |
+| `yoda-admin` (`components/yoda-admin/yoda_admin/`) | nothing for commands (`./yoda admin ...`). For what runs at container start, such as rendering: `./yoda compose restart <service>` | the next command or restart |
+| `components/images/provider/entrypoint.sh`, `components/packages/ruleset/yoda-ruleset-enable` | `./yoda compose restart provider` | the restart |
+| `components/packages/ruleset/core.py` | nothing | the next iRODS connection |
 | `config/yoda.yml` | `./yoda compose restart provider jobs portal davrods` | the restart (each container renders its config at start) |
 | Ruleset `requirements.txt`, portal `requirements.txt`, iRODS version | rebuild the packages and images (see below) | the new images |
 
@@ -165,7 +165,7 @@ Python rules (`rule_*`) can be called from the rule language:
 
 ```sh
 # yoda-admin (this repository): fast, no containers
-python3 -m pytest -q yoda-admin/tests
+python3 -m pytest -q components/yoda-admin/tests
 
 # Upstream unit tests, inside the running containers, so they use the release's Python and dependencies
 ./yoda dev test                      # ruleset and portal unit tests
@@ -182,7 +182,7 @@ stops with `RULE_ENGINE_ERROR` on the quickstart, so run the tests by prefix.
 For this repository, CI runs the following on every push. They run locally the same way:
 
 ```sh
-bash -n build/*.sh tests/*.sh tests/ansible/*.sh images/provider/entrypoint.sh quickstart/yoda quickstart/demo/seed.sh pkg/*/*.sh
+bash -n build/*.sh tests/*.sh tests/ansible/*.sh components/images/*/entrypoint.sh deploy/quickstart/yoda deploy/quickstart/demo/*.sh components/packages/*/*.sh
 python3 tests/check-versions.py
 tests/test-packages.sh noble             # install, configure, run and remove the packages in a clean container
 tests/test-quickstart.sh [--oidc]        # end to end through the TLS edge
@@ -190,12 +190,12 @@ build/make-repo.sh /tmp/repo && tests/test-ansible.sh noble /tmp/repo   # the VM
 ```
 
 `tests/test-quickstart.sh` starts from a clean slate: it runs `docker compose down -v` and deletes
-`quickstart/config/`. That removes your development stack, its data and `config/dev.env`. Your
+`deploy/quickstart/config/`. That removes your development stack, its data and `config/dev.env`. Your
 source trees in `src/` are kept. Afterwards, run `./yoda init` and `./yoda dev up` again.
 
 ## From a change to a package
 
-**Changes in this repository** (`yoda-admin`, `pkg/`, `images/`, `build/`): build and test as CI
+**Changes in this repository** (`components/`, `build/`): build and test as CI
 does, then open a pull request.
 
 ```sh
@@ -205,7 +205,7 @@ tests/test-packages.sh noble
 ```
 
 If you started from the released images, first set `YODA_REGISTRY=` (empty) in
-`quickstart/config/images.env`, so `./yoda` uses the images you built rather than the released ones.
+`deploy/quickstart/config/images.env`, so `./yoda` uses the images you built rather than the released ones.
 
 **Changes to the ruleset or the portal** belong upstream. Commit on a branch in your clone, push
 it to your fork and open a pull request against `UtrechtUniversity/yoda-ruleset` or `yoda-portal`.
@@ -213,10 +213,10 @@ Before that, you can test the change as a package. `YODA_RULESET_SRC` and `YODA_
 the build take a working tree instead of the pinned ref:
 
 ```sh
-YODA_RULESET_SRC=quickstart/src/yoda-ruleset YODA_PORTAL_SRC=quickstart/src/yoda-portal \
+YODA_RULESET_SRC=deploy/quickstart/src/yoda-ruleset YODA_PORTAL_SRC=deploy/quickstart/src/yoda-portal \
   build/build-packages.sh noble
 build/build-images.sh
-cd quickstart && ./yoda dev off    # run the stack on the packages built from your trees
+cd deploy/quickstart && ./yoda dev off    # run the stack on the packages built from your trees
 ```
 
 This build skips the files the `sync` step adds to a tree. Such packages carry the normal release

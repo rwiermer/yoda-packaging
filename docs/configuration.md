@@ -76,7 +76,7 @@ The provider's key is the secret `publication_ssh_key` (`yoda-admin secrets init
 `yoda-admin publication pubkey` prints the line the public host needs in
 `public.inbox_authorized_keys`. The host key is pinned: there is no trust on first use, and
 the provider refuses to publish until `public_host_key` is set. With the Ansible collection,
-`yoda.deploy.publication_keys` pins both keys for you (see `ansible/README.md`).
+`yoda.deploy.publication_keys` pins both keys for you (see `deploy/ansible/README.md`).
 
 On the public host (`yoda-public`), the `public` section: `listen` (127.0.0.1:8083, landing pages
 and `/oai` for your TLS proxy), `landingpage_theme` (`uu`, `vu` or `wur`), the OAI-PMH settings

@@ -1,8 +1,8 @@
 .cache/
 dist/
-images/*/dist/
-quickstart/config/
-quickstart/src/
+components/images/*/dist/
+deploy/quickstart/config/
+deploy/quickstart/src/
 __pycache__/
 *.pyc
-images/datacite-mock/src/
+components/images/datacite-mock/src/

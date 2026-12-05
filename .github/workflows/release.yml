@@ -225,8 +225,8 @@ jobs:
         env:
           V: ${{ needs.meta.outputs.version }}
         run: |
-          sed -i "s/^version: .*/version: $V/" ansible/galaxy.yml
-          pipx run --spec 'ansible-core>=2.17,<2.18' ansible-galaxy collection build ansible/ --output-path out/
+          sed -i "s/^version: .*/version: $V/" deploy/ansible/galaxy.yml
+          pipx run --spec 'ansible-core>=2.17,<2.18' ansible-galaxy collection build deploy/ansible/ --output-path out/
       - name: Checksums
         run: cd out && sha256sum * > SHA256SUMS
       - name: GitHub release

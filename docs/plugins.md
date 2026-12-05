@@ -24,7 +24,7 @@ $ yoda-admin plugins show audit-amqp # the entry: package, defaults, secrets
 ```
 
 The catalog ships with `yoda-admin`, in `/usr/share/yoda/admin/plugins/`. Its source is
-[`plugins/`](../plugins) in this repository. Each entry says:
+[`components/plugins/`](../components/plugins) in this repository. Each entry says:
 
 - where the package comes from: a `package` in the iRODS repository, or `files` (a URL and a
   sha256) for release assets such as Yoda's microservices;
@@ -112,7 +112,7 @@ replace any literal secrets with `{secret: ...}`.
 - It writes a drop-in with the catalog's quickstart settings, for example the broker address
   `ANONYMOUS@broker:5672`, and generates any secrets the plugin generates itself
   (`yoda-admin plugins enable <name> --profile quickstart`).
-- It copies `quickstart/plugins/Dockerfile` to `config/plugins/Dockerfile`, where a site can
+- It copies `deploy/quickstart/plugins/Dockerfile` to `config/plugins/Dockerfile`, where a site can
   change it.
 
 `./yoda up` then builds a site image, `yoda-provider-site:<version>-<hash>`, which is the provider
@@ -121,7 +121,7 @@ image and everything in `config/plugins/`. So adding or removing a plugin, or mo
 `--version`, rebuilds the image, and nothing else does. `BUILD_CA_BUNDLE` works as it does for the
 other builds.
 
-A plugin can bring services of its own. These are in `quickstart/plugins/<name>.compose.yml`, which
+A plugin can bring services of its own. These are in `deploy/quickstart/plugins/<name>.compose.yml`, which
 `./yoda` adds for every enabled plugin. The audit plugin brings a RabbitMQ 4 broker. It is not
 published on the host. To see the messages:
 
@@ -189,7 +189,7 @@ build/build-plugin.sh --deps irods-externals-qpid-proton0.36.0-3 \
 - The package lands in `dist/<target>/`, and `build/make-repo.sh` publishes it in the Yoda
   repository with the rest. Hosts then install it like any other package.
 
-Describe the plugin in a catalog entry. Put it in `plugins/` if you maintain this repository, or
+Describe the plugin in a catalog entry. Put it in `components/plugins/` if you maintain this repository, or
 in `/etc/yoda/plugins/` (quickstart: `./yoda plugin add ./entry.yml`) on a site:
 
 ```yaml
@@ -220,7 +220,7 @@ is left behind. To move to a new iRODS release:
 
 ```sh
 build/plugin-builds.py 5.1.0          # which builds the iRODS repository has for 5.1.0
-build/plugin-builds.py 5.1.0 --pin    # write them into plugins/*.yml
+build/plugin-builds.py 5.1.0 --pin    # write them into components/plugins/*.yml
 ```
 
 Bump `IRODS_VERSION` in the same change. If a plugin has no build yet, mark its entry

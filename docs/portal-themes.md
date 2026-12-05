@@ -13,7 +13,7 @@ templates. For a metadata schema form, which is not a theme, see
 ## The loop in five commands
 
 ```sh
-cd quickstart
+cd deploy/quickstart
 ./yoda up && ./yoda demo          # the stack, plus demo users, groups and sample data
 ./yoda theme new mysite           # config/themes/mysite, a starter you can edit
 ./yoda theme use mysite           # make it the active theme

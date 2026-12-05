@@ -36,10 +36,10 @@ VER="$YODA_VERSION-$YODA_PKG_RELEASE"
 
 echo "== yoda-admin"
 mkdir -p "$ST/admin/usr/lib/yoda/admin"
-rsync -a --exclude __pycache__ "$P/yoda-admin/yoda_admin" "$ST/admin/usr/lib/yoda/admin/"
-# The iRODS plugin catalog (plugins/*.yml): what `yoda-admin plugins` installs and configures.
+rsync -a --exclude __pycache__ "$P/components/yoda-admin/yoda_admin" "$ST/admin/usr/lib/yoda/admin/"
+# The iRODS plugin catalog (components/plugins/*.yml): what `yoda-admin plugins` installs and configures.
 mkdir -p "$ST/admin/usr/share/yoda/admin/plugins"
-cp "$P"/plugins/*.yml "$ST/admin/usr/share/yoda/admin/plugins/"
+cp "$P"/components/plugins/*.yml "$ST/admin/usr/share/yoda/admin/plugins/"
 echo "$VER" > "$ST/admin/VERSION"
 
 echo "== yoda-ruleset $YODA_RULESET_REF (Python $($PY_RULESET -V))"
@@ -118,9 +118,10 @@ find "$ST" -name __pycache__ -type d -prune -exec rm -rf {} +
 
 echo "== packages ($PKG)"
 export PKG_ARCH=$ARCH
-cd "$P/nfpm"
-for c in yoda-admin yoda-ruleset yoda-portal yoda-davrods yoda-pam yoda-public; do
-  nfpm pkg --packager "$PKG" --config "$c.yaml" --target /build/out/ >/dev/null
+# One directory per package: components/packages/<name>/ (nfpm.yaml, scripts, units).
+cd "$P/components/packages"
+for c in admin ruleset portal davrods pam public; do
+  nfpm pkg --packager "$PKG" --config "$c/nfpm.yaml" --target /build/out/ >/dev/null
 done
 # Tests only (YODA_NEXT_RELEASE=1): the same code once more as the next package release, in
 # out/next/, so the update path (an older release installed, then this one) can be tested.
@@ -128,8 +129,8 @@ if [ -n "${YODA_NEXT_RELEASE:-}" ]; then
   NEXT="$YODA_VERSION-$((YODA_PKG_RELEASE + 1))"
   grep -rlx --include VERSION -F "$VER" "$ST" | while read -r f; do echo "$NEXT" > "$f"; done
   mkdir -p /build/out/next
-  for c in yoda-admin yoda-ruleset yoda-portal yoda-davrods yoda-pam yoda-public; do
-    YODA_PKG_RELEASE=$((YODA_PKG_RELEASE + 1)) nfpm pkg --packager "$PKG" --config "$c.yaml" --target /build/out/next/ >/dev/null
+  for c in admin ruleset portal davrods pam public; do
+    YODA_PKG_RELEASE=$((YODA_PKG_RELEASE + 1)) nfpm pkg --packager "$PKG" --config "$c/nfpm.yaml" --target /build/out/next/ >/dev/null
   done
 fi
 chown -R "${HOST_UID:-0}" /build/out

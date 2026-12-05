@@ -1,0 +1,9 @@
+# iRODS provider with the Yoda ruleset. The iRODS version is yoda_irods_version (repository role);
+# the catalog connection is the database section of yoda.yml.
+# Deprecated: Yoda's microservices come from the plugin catalog of yoda-admin now (components/plugins/ in
+# yoda-packaging). Packages listed here (name, deb, deb_sha256, rpm, rpm_sha256) are still
+# installed. iRODS plugins are enabled in yoda.yml: irods.plugins (docs/plugins.md).
+yoda_microservices: []
+# Run `yoda-admin zone upgrade` (first install and every upgrade).
+yoda_zone_upgrade: true
+yoda_jobs: true

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Which builds of the catalog's plugins (plugins/*.yml) the iRODS repository has for an iRODS
+"""Which builds of the catalog's plugins (components/plugins/*.yml) the iRODS repository has for an iRODS
 release, on every target (noble, el9).
 
   build/plugin-builds.py                 for IRODS_VERSION in versions.env
@@ -57,8 +57,8 @@ def main():
     irods = args[0] if args else env["IRODS_VERSION"]
     avail = {d: builds(d, irods) for d in TARGETS}
     missing = 0
-    for f in sorted(os.listdir(os.path.join(HERE, "plugins"))):
-        path = os.path.join(HERE, "plugins", f)
+    for f in sorted(os.listdir(os.path.join(HERE, "components", "plugins"))):
+        path = os.path.join(HERE, "components", "plugins", f)
         e = yaml.safe_load(open(path))
         if "package" not in e:
             print(f"{e['name']:28} release asset: check its builds for iRODS {irods} by hand")
@@ -77,7 +77,7 @@ def main():
             text = re.sub(r"^version: .*$", f"version: {newest}", text, count=1, flags=re.M)
             text = re.sub(r"^irods_version: .*$", f"irods_version: {irods}", text, count=1, flags=re.M)
             open(path, "w").write(text)
-            print(f"  pinned in plugins/{f}")
+            print(f"  pinned in components/plugins/{f}")
     return 1 if missing else 0
 
 

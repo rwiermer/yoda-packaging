@@ -29,6 +29,6 @@ if git ls-remote --exit-code --tags "$UP/yoda-moai.git" "refs/tags/$TAG" >/dev/n
 else
   echo "yoda-moai has no tag $TAG: keeping $YODA_MOAI_REF (OAI-PMH server of the public host)"
 fi
-sed -i "s/^version: .*/version: ${TAG#v}/" "$HERE/ansible/galaxy.yml"
-sed -i -E "s/(YODA_VERSION:-)[0-9.]+/\1${TAG#v}/" "$HERE/quickstart/compose.yml" "$HERE/quickstart/yoda"
+sed -i "s/^version: .*/version: ${TAG#v}/" "$HERE/deploy/ansible/galaxy.yml"
+sed -i -E "s/(YODA_VERSION:-)[0-9.]+/\1${TAG#v}/" "$HERE/deploy/quickstart/compose.yml" "$HERE/deploy/quickstart/yoda"
 echo "pinned $TAG. Check the iRODS and plugin versions in versions.env against the upstream release notes, then run the tests."

@@ -19,8 +19,8 @@ jobs:
   changes:
     # Which tests a pull request needs, by the files it changes:
     #   documentation (Markdown, docs/, LICENSE)       none beyond the unit job
-    #   quickstart/, images/ and their tests           packages and quickstart
-    #   ansible/ and its tests                         packages, repository and Ansible
+    #   deploy/quickstart/, components/images/ + tests packages and quickstart
+    #   deploy/ansible/ and its tests                  packages, repository and Ansible
     #   anything else                                  everything
     # Pushes to main, the nightly run, a manual run, or a diff that cannot be worked out get
     # everything, so main always has the full set. Skipped jobs count as passed for required checks.
@@ -46,15 +46,15 @@ jobs:
             core=false quickstart=false ansible=false pluginbuild=false
             while IFS= read -r f; do
               case "$f" in
-                build/build-plugin.sh|plugins/audit-amqp.yml|.github/workflows/build.yml) pluginbuild=true ;;
+                build/build-plugin.sh|components/plugins/audit-amqp.yml|.github/workflows/build.yml) pluginbuild=true ;;
               esac
               case "$f" in
                 *.md|docs/*|LICENSE) ;;
-                quickstart/*|images/*|build/build-images.sh|tests/test-quickstart.sh|tests/*-smoke.py|.trivyignore)
+                deploy/quickstart/*|components/images/*|build/build-images.sh|build/scan-images.sh|tests/test-quickstart.sh|tests/*-smoke.py|.trivyignore)
                   quickstart=true ;;
                 # The plugin catalog ships in yoda-admin: everything (packages, quickstart, Ansible).
-                plugins/*) core=true ;;
-                ansible/*|tests/ansible/*|tests/test-ansible.sh)
+                components/plugins/*) core=true ;;
+                deploy/ansible/*|tests/ansible/*|tests/test-ansible.sh)
                   ansible=true ;;
                 *) core=true ;;
               esac
@@ -78,10 +78,10 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
       - run: pip install -q pytest pyyaml
-      - run: python -m pytest -q yoda-admin/tests
+      - run: python -m pytest -q components/yoda-admin/tests
       - run: python tests/check-versions.py
       - name: Lint shell
-        run: bash -n build/*.sh tests/*.sh tests/ansible/*.sh images/*/entrypoint.sh quickstart/yoda quickstart/demo/*.sh pkg/*/*.sh
+        run: bash -n build/*.sh tests/*.sh tests/ansible/*.sh components/images/*/entrypoint.sh deploy/quickstart/yoda deploy/quickstart/demo/*.sh components/packages/*/*.sh
 
   testkey:
     # A throwaway signing key, so pull requests exercise the signing and repository path too.
@@ -188,8 +188,8 @@ jobs:
       - uses: actions/checkout@v4
       - name: Build the audit plugin from source
         run: |
-          # The version the catalog pins (plugins/audit-amqp.yml), so a bump there is built here too.
-          v="$(sed -n 's/^version: *//p' plugins/audit-amqp.yml)"
+          # The version the catalog pins (components/plugins/audit-amqp.yml), so a bump there is built here too.
+          v="$(sed -n 's/^version: *//p' components/plugins/audit-amqp.yml)"
           build/build-plugin.sh --deps irods-externals-qpid-proton0.36.0-3 \
             https://github.com/irods/irods_rule_engine_plugin_audit_amqp.git "$v" ${{ matrix.target }} "$RUNNER_TEMP/out"
           ls -l "$RUNNER_TEMP/out"
