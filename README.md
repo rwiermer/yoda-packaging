@@ -12,13 +12,15 @@ Status: prototype, packaging Yoda v2.1.4 on iRODS 5.0.2. Design: [Yoda as packag
 
 ## Start here
 
-Pick the way you run Yoda; each guide starts from a fresh host.
+Pick the way you run Yoda; each guide starts from a fresh host. The [user manual](docs/README.md)
+has all chapters in reading order.
 
 | You want to | Use | Guide |
 |---|---|---|
 | Try Yoda, demo it, or develop the ruleset, portal or a theme | the quickstart: `deploy/quickstart/yoda` on one Docker host | [docs/quickstart.md](docs/quickstart.md), then [docs/development.md](docs/development.md) |
-| Run Yoda on VMs | the Ansible collection `yoda.deploy` (installs the packages) | [deploy/ansible/README.md](deploy/ansible/README.md) |
-| Install the packages yourself, or move from the Yoda playbook | the deb/rpm repository | [Installing from the package repository](#installing-from-the-package-repository), [docs/migrating.md](docs/migrating.md) |
+| Run Yoda on VMs | the Ansible collection `yoda.deploy` (installs the packages) | [docs/ansible.md](docs/ansible.md), then [docs/production.md](docs/production.md) |
+| Install the packages yourself, or move from the Yoda playbook | the deb/rpm repository | [docs/packages.md](docs/packages.md), [docs/migrating.md](docs/migrating.md) |
+| Run the images on your own container platform | the images from `ghcr.io/rwiermer` | [docs/images.md](docs/images.md) |
 
 What you adapt is the same in all three: `/etc/yoda` (the quickstart's `config/`). Everything else
 is generated from it or ships in the packages and images, so you do not edit or fork this repository
@@ -30,7 +32,7 @@ for a site.
 | Passwords and keys | `secrets/` (`yoda-admin secrets set`) | [docs/configuration.md](docs/configuration.md) |
 | The portal's look | a theme in `themes/` | [docs/portal-themes.md](docs/portal-themes.md) |
 | iRODS plugins (audit log, your own) | `irods.plugins` in `yoda.yml`; site entries in `plugins/` | [docs/plugins.md](docs/plugins.md) |
-| TLS, bot protection | your own proxy; `deploy/quickstart/Caddyfile` and `anubis/` are the reference | [deploy/ansible/README.md](deploy/ansible/README.md) |
+| TLS, bot protection | your own proxy; `deploy/quickstart/Caddyfile` and `anubis/` are the reference | [docs/production.md](docs/production.md#tls-proxy) |
 
 ## Repository layout
 
@@ -49,7 +51,7 @@ where configuration flows: [docs/architecture.md](docs/architecture.md).
 | `versions.env` | Pinned upstream refs (ruleset, portal, Ansible, moai, the DataCite mock), iRODS and plugin versions, the image list |
 | `build/` | `build-packages.sh noble|el9` (packages into `dist/`, RPMs signed with `YODA_SIGNING_KEY`), `make-repo.sh` (signed apt and dnf repository), `build-images.sh [--plugins ...]`, `scan-images.sh [--gate]`, `update-upstream.sh` (show or pin the upstream Yoda release), `build-plugin.sh` (an iRODS plugin from source), `plugin-builds.py` (catalog builds for an iRODS release) |
 | `tests/` | `test-packages.sh noble|el9`, `test-repo.sh <repo>`, `test-quickstart.sh [--oidc] [--datacite-test] [--plugin NAME]`, `test-ansible.sh noble|el9 <repo> [next-repo]` (install, drift check and repair, update); unit tests in `components/yoda-admin/tests` |
-| `docs/` | [architecture.md](docs/architecture.md), [quickstart.md](docs/quickstart.md) (from a fresh host, prerequisites included), [configuration.md](docs/configuration.md), [development.md](docs/development.md) (edit, debug and test with live reload), [portal-themes.md](docs/portal-themes.md), [plugins.md](docs/plugins.md), [releasing.md](docs/releasing.md), [migrating.md](docs/migrating.md) (from the Yoda playbook) |
+| `docs/` | The [user manual](docs/README.md): [architecture.md](docs/architecture.md), [quickstart.md](docs/quickstart.md) (from a fresh host, prerequisites included), [configuration.md](docs/configuration.md), [development.md](docs/development.md) (edit, debug and test with live reload), [portal-themes.md](docs/portal-themes.md), [plugins.md](docs/plugins.md), [releasing.md](docs/releasing.md), [migrating.md](docs/migrating.md) (from the Yoda playbook), [packages.md](docs/packages.md), [images.md](docs/images.md), [ansible.md](docs/ansible.md), [production.md](docs/production.md) |
 | `.github/workflows/` | `build.yml` (every push and PR; nightly also a publication on DataCite's test system), `release.yml` (tags), `upstream.yml` (daily upstream watch) |
 
 ## Quick start
@@ -78,45 +80,11 @@ source trees mounted, so an edit is live without a rebuild: see [docs/developmen
 
 ## Installing from the package repository
 
-Replace `REPO` with where the `gh-pages` branch is served (see [docs/releasing.md](docs/releasing.md)).
-The component is the release channel (`2.1`), so upgrades stay within patch releases.
-
-Ubuntu 24.04:
-
-```sh
-curl -fsSL REPO/yoda-packaging.asc | sudo gpg --dearmor -o /usr/share/keyrings/yoda.gpg
-sudo tee /etc/apt/sources.list.d/yoda.sources <<SRC
-Types: deb
-URIs: REPO/apt
-Suites: noble
-Components: 2.1
-Signed-By: /usr/share/keyrings/yoda.gpg
-SRC
-sudo apt update && sudo apt install yoda-ruleset yoda-pam yoda-portal yoda-davrods
-# On the public host, for publication: sudo apt install yoda-public
-```
-
-Rocky/Alma/RHEL 9:
-
-```sh
-sudo tee /etc/yum.repos.d/yoda.repo <<REPO
-[yoda]
-name=Yoda 2.1
-baseurl=REPO/rpm/2.1/el9/\$basearch
-gpgcheck=1
-repo_gpgcheck=1
-gpgkey=REPO/yoda-packaging.asc
-REPO
-sudo dnf install yoda-ruleset yoda-pam yoda-portal yoda-davrods
-# On the public host, for publication: sudo dnf install yoda-public
-```
-
-`yoda-davrods` needs `irods-runtime` from the [iRODS repository](https://packages.irods.org) (and EPEL on
-EL9). On VMs the Ansible collection does all of this: see [deploy/ansible/README.md](deploy/ansible/README.md)
-(release asset `yoda-deploy-<version>.tar.gz`).
-
-Images: `ghcr.io/rwiermer/yoda-provider:2.1`, `yoda-portal:2.1`, `yoda-davrods:2.1` and `yoda-public:2.1`, signed with
-cosign; verification steps are in [docs/releasing.md](docs/releasing.md).
+The signed apt and dnf repositories, which packages go on which host, and a complete installation
+by hand: [docs/packages.md](docs/packages.md). On VMs the Ansible collection does all of it:
+[docs/ansible.md](docs/ansible.md) (release asset `yoda-deploy-<version>.tar.gz`). The images
+(`ghcr.io/rwiermer/yoda-provider`, `yoda-portal`, `yoda-davrods`, `yoda-public`, signed with
+cosign) outside the quickstart: [docs/images.md](docs/images.md).
 
 ## Day-2 commands
 
