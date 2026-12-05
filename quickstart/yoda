@@ -246,8 +246,9 @@ PUB
     echo "OIDC: test IdP https://$IDP$SFX, user researcher@$MAILDOMAIN, password in config/secrets/oidc_test_user_password"
   fi
   echo "config/ created for $DOMAIN. Review config/yoda.yml, then: ./yoda up"
-  if [ -n "$REG" ]; then echo "Images: ${REG}yoda-{provider,portal,davrods,public,datacite-mock}:$VERSION"
-  else echo "Images: yoda-{provider,portal,davrods,public,datacite-mock}:$VERSION, built locally"; fi
+  imgs="$(. ../versions.env; echo "$YODA_IMAGES")"
+  if [ -n "$REG" ]; then echo "Images: ${REG}yoda-{$imgs}:$VERSION"
+  else echo "Images: yoda-{$imgs}:$VERSION, built locally"; fi
   echo "Host ports: portal $PORT, WebDAV $DAV_PORT, anonymous WebDAV $ANON_PORT, published data $PUB_PORT, iRODS $IRODS_PORT"
   if [ -n "$PUBLICATION" ]; then echo "Publication: on, DataCite $DATACITE (config/yoda.d/30-publication.yml)"; fi
   echo "Admin password (iRODS user rods): config/secrets/irods_admin_password"
@@ -313,27 +314,13 @@ plugin)
   need_config
   sub="${1:-list}"; shift || true
   install -d -m 0755 config/plugins
-  # yoda-admin of the Yoda image, with this site's configuration (read-write: secrets, drop-ins).
-  in_image() { docker run --rm -i --entrypoint "$1" -v "$PWD/config:/etc/yoda" "$IMG" "${@:2}"; }
+  # yoda-admin with this site's configuration (read-write: secrets, drop-ins), in the Yoda image
+  # with the yoda-admin code of this checkout, so it always knows the commands this script uses.
+  in_image() { docker run --rm -i --entrypoint "$1" -v "$PWD/config:/etc/yoda" \
+    -v "$PWD/../yoda-admin/yoda_admin:/usr/lib/yoda/admin/yoda_admin:ro" "$IMG" "${@:2}"; }
   okname() { [[ "${1:-}" =~ ^[A-Za-z0-9_.-]+$ ]] || { echo "a plugin name is letters, digits, ., - and _ only"; exit 2; }; }
-  dockerfile() {
-    [ -f config/plugins/Dockerfile ] && return 0
-    cat > config/plugins/Dockerfile <<'DOCKERFILE'
-# Written by ./yoda plugin add: the Yoda provider image plus this site's iRODS plugins. ./yoda up
-# builds it (BASE: the provider image of config/images.env). Packages: the catalog entries listed in
-# `enabled` (yoda-admin plugins install), and every .deb in this directory.
-ARG BASE
-FROM ${BASE}
-COPY . /tmp/plugins/
-RUN --mount=type=secret,id=extra_ca,required=false \
-    if [ -s /run/secrets/extra_ca ]; then \
-      cat /etc/ssl/certs/ca-certificates.crt /run/secrets/extra_ca > /tmp/ca-all.crt; export SSL_CERT_FILE=/tmp/ca-all.crt; \
-      echo 'Acquire::https::CAInfo "/tmp/ca-all.crt";' > /etc/apt/apt.conf.d/99-build-ca; fi; \
-    mkdir -p /etc/yoda/plugins && cp /tmp/plugins/*.yml /etc/yoda/plugins/ 2>/dev/null; \
-    yoda-admin plugins install --files /tmp/plugins $(grep -vE '^(#|$)' /tmp/plugins/enabled 2>/dev/null) && \
-    rm -rf /tmp/plugins /var/lib/apt/lists/* /etc/apt/apt.conf.d/99-build-ca /tmp/ca-all.crt /tmp/yoda-plugins-*
-DOCKERFILE
-  }
+  # The site image: plugins/Dockerfile, copied once so a site can extend it.
+  dockerfile() { [ -f config/plugins/Dockerfile ] || cp plugins/Dockerfile config/plugins/Dockerfile; }
   case "$sub" in
   list) in_image yoda-admin plugins list ;;
   add)
@@ -351,28 +338,8 @@ DOCKERFILE
       cp "$what" "config/plugins/$name.yml" ;;
     *) okname "$what"; name="$what" ;;
     esac
-    in_image yoda-admin plugins show "$name" > /dev/null || exit 1
-    # The plugin's settings for this stack (the catalog entry's quickstart.config), then its secrets.
-    in_image python3 - "$name" <<'PY' || exit 1
-import json, subprocess, sys, yaml
-name = sys.argv[1]
-entry = json.loads(subprocess.run(["yoda-admin", "plugins", "show", name], check=True, capture_output=True, text=True).stdout)
-conf = (entry.get("quickstart") or {}).get("config") or {}
-path = f"/etc/yoda/yoda.d/40-plugin-{name}.yml"
-with open(path, "w") as fh:
-    fh.write(f"# Written by ./yoda plugin add {name}. Settings: docs/plugins.md; defaults: yoda-admin plugins show {name}\n")
-    yaml.safe_dump({"irods": {"plugins": {name: conf}}}, fh, sort_keys=False)
-# Secrets the plugin generates itself (others: yoda-admin secrets set, or a file in config/secrets).
-import os, secrets as rnd, string
-for s, spec in (entry.get("secrets") or {}).items():
-    f = f"/etc/yoda/secrets/{s}"
-    if spec.get("generated") and not os.path.exists(f):
-        fd = os.open(f, os.O_WRONLY | os.O_CREAT, 0o600)
-        os.write(fd, ("".join(rnd.choice(string.ascii_letters + string.digits) for _ in range(32)) + "\n").encode())
-        os.close(fd)
-        print(f"secret {s}: generated in config/secrets/{s}")
-PY
-    in_image yoda-admin config validate >/dev/null || { rm -f "config/yoda.d/40-plugin-$name.yml"; exit 1; }
+    # config/yoda.d/40-plugin-NAME.yml with the catalog entry's quickstart settings, and its secrets.
+    in_image yoda-admin plugins enable "$name" --profile quickstart | sed 's#/etc/yoda/#config/#' || exit 1
     dockerfile
     { plugin_names | grep -vx "$name"; echo "$name"; } > config/plugins/enabled.new && mv config/plugins/enabled.new config/plugins/enabled
     echo "plugin $name added: config/yoda.d/40-plugin-$name.yml. ./yoda up builds the provider image with it and restarts."

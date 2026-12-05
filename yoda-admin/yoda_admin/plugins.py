@@ -499,3 +499,42 @@ def show(name: str) -> Dict[str, Any]:
     if name not in cat:
         raise PluginError(f"{name}: not in the plugin catalog")
     return {k: v for k, v in cat[name].items() if not k.startswith("_")}
+
+
+def dropin_path(name: str) -> str:
+    return os.path.join(paths.ETC, "yoda.d", f"40-plugin-{name}.yml")
+
+
+def enable(name: str, profile: Optional[str] = None) -> Dict[str, Any]:
+    """Turn a catalog plugin on in a drop-in of its own, yoda.d/40-plugin-<name>.yml.
+
+    The settings are the catalog entry's <profile>.config (e.g. `quickstart`), else empty (the
+    entry's defaults apply). The configuration is validated, and the plugin's generated secrets
+    made, as `secrets init` would; a drop-in that does not validate is removed again.
+    Returns {"dropin": path, "secrets": [generated names]}."""
+    from . import config as cfgmod, secrets  # noqa: PLC0415  (secrets imports this module)
+    entry = show(name)
+    conf = ((entry.get(profile) or {}).get("config") or {}) if profile else {}
+    path = dropin_path(name)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    how = f" --profile {profile}" if profile else ""
+    with open(path, "w") as fh:
+        fh.write(f"# Written by yoda-admin plugins enable {name}{how}. Settings: docs/plugins.md; "
+                 f"defaults: yoda-admin plugins show {name}\n")
+        yaml.safe_dump({"irods": {"plugins": {name: conf}}}, fh, sort_keys=False)
+    errors = cfgmod.validate(cfgmod.load(paths.ETC), paths.RULESET_ROOT)
+    if errors:
+        os.remove(path)
+        raise PluginError("the configuration with this plugin is not valid:\n  " + "\n  ".join(errors))
+    wanted = set((entry.get("secrets") or {}))
+    made = [s for s in secrets.init() if s in wanted]
+    return {"dropin": path, "secrets": made}
+
+
+def disable(name: str) -> bool:
+    """Remove the drop-in `enable` wrote; True when there was one."""
+    path = dropin_path(name)
+    if os.path.exists(path):
+        os.remove(path)
+        return True
+    return False
