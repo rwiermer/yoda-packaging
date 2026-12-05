@@ -288,3 +288,23 @@ def test_unreadable_secret_falls_back_to_server_config(irods, monkeypatch):
           json.dumps({"plugin_configuration": {"database": {"password": "fromcfg"}}}))
     zone.upgrade(cfgmod.with_defaults({}))
     assert irods.pg_env["PGPASSWORD"] == "fromcfg"
+
+
+def test_missing_contrib_says_to_install_it(irods, monkeypatch):
+    real = irods._psql
+
+    def no_control(sql):
+        if sql.startswith("CREATE EXTENSION"):
+            return 3, ""
+        return real(sql)
+    monkeypatch.setattr(irods, "_psql", no_control)
+    orig = zone.subprocess.run
+
+    def run(args, **kw):
+        p = orig(args, **kw)
+        if args[0] == "psql" and p.returncode:
+            p.stderr = 'ERROR:  could not open extension control file "/usr/share/pgsql/extension/pg_trgm.control"'
+        return p
+    monkeypatch.setattr(zone.subprocess, "run", run)
+    with pytest.raises(zone.ZoneError, match="postgresql-contrib.*yoda_indexes: false"):
+        zone.upgrade(cfgmod.with_defaults({}))

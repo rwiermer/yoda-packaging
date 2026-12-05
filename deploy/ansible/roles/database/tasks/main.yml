@@ -11,9 +11,10 @@
       database.host in yoda.yml is {{ _db.host }}; yoda.deploy.database sets up PostgreSQL on this
       host only. Leave the role out for an external database.
 
+# contrib: the pg_trgm extension of Yoda's catalog indexes (Ubuntu's postgresql has it already).
 - name: PostgreSQL packages
   ansible.builtin.package:
-    name: "{{ 'postgresql' if ansible_facts['os_family'] == 'Debian' else 'postgresql-server' }}"
+    name: "{{ ['postgresql'] if ansible_facts['os_family'] == 'Debian' else ['postgresql-server', 'postgresql-contrib'] }}"
     state: present
 
 - name: Initialise the cluster (EL9)

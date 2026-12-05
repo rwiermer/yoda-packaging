@@ -79,6 +79,8 @@ writable while a large catalog is indexed (that can take minutes), and a build t
 interrupted is redone on the next run.
 
 - `database.yoda_indexes: false` in `yoda.yml` drops them again.
+- `pg_trgm` comes with PostgreSQL's contrib modules: on EL9 that is the `postgresql-contrib`
+  package (the database role installs it), on Ubuntu it is part of `postgresql`.
 - The catalog role creates `pg_trgm` itself on PostgreSQL 13 and newer (a trusted extension; the
   role must own the database or have `CREATE` on it). If your DBA does not allow that, have a
   superuser run `CREATE EXTENSION pg_trgm;` in the catalog database once; `zone upgrade` says so

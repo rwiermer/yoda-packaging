@@ -445,9 +445,11 @@ def s_catalog_indexes(c: Ctx) -> None:
             # pg_trgm is a trusted extension (PostgreSQL 13+): the database owner may create it.
             _catalog_sql(c, "CREATE EXTENSION IF NOT EXISTS pg_trgm")
         except ZoneError as e:
-            raise ZoneError(f"{e}\n  The catalog role may not create the pg_trgm extension. Have a database "
-                            f"superuser run: CREATE EXTENSION pg_trgm; in database {c.full['database']['name']}, "
-                            "or set database.yoda_indexes: false.") from None
+            hint = ("Install the PostgreSQL contrib package on the database host (EL: postgresql-contrib)"
+                    if "control file" in str(e) else
+                    "The catalog role may not create it: have a database superuser run "
+                    f"CREATE EXTENSION pg_trgm; in database {c.full['database']['name']}")
+            raise ZoneError(f"{e}\n  {hint}, or set database.yoda_indexes: false.") from None
         c.changed.append("catalog extension pg_trgm")
     for name, (table, column) in CATALOG_INDEXES.items():
         if have.get(name) == "t":
