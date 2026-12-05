@@ -48,7 +48,8 @@ def test_environment_variables_are_not_a_second_source(root, monkeypatch):
 
 
 def test_database_section_defaults(root):
-    assert cfgmod.with_defaults({})["database"] == {"host": "localhost", "port": 5432, "name": "ICAT", "user": "irods"}
+    assert cfgmod.with_defaults({})["database"] == {"host": "localhost", "port": 5432, "name": "ICAT", "user": "irods",
+                                                        "yoda_indexes": True}
     assert cfgmod.with_defaults({"database": {"host": "db"}})["database"]["host"] == "db"
 
 

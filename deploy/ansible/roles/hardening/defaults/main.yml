@@ -1,0 +1,64 @@
+# yoda.deploy.hardening: an opt-in host baseline from the Yoda playbook (roles common and
+# irods_icat). Not in the playbooks: add it to your play, first, only where your own baseline
+# (CIS, a central role) does not already own these settings. Each part can be switched off.
+# The same list for hosts without Ansible: docs/hardening.md.
+
+# Kernel and network sysctl settings, in /etc/sysctl.d/61-yoda-hardening.conf.
+yoda_hardening_sysctl: true
+yoda_hardening_sysctl_settings:
+  # No ICMP redirects or source routing; reverse path filtering; log martians.
+  net.ipv4.conf.all.accept_redirects: 0
+  net.ipv4.conf.default.accept_redirects: 0
+  net.ipv4.conf.all.secure_redirects: 0
+  net.ipv4.conf.default.secure_redirects: 0
+  net.ipv4.conf.all.send_redirects: 0
+  net.ipv4.conf.default.send_redirects: 0
+  net.ipv4.conf.all.accept_source_route: 0
+  net.ipv4.conf.default.accept_source_route: 0
+  net.ipv4.conf.all.rp_filter: 1
+  net.ipv4.conf.default.rp_filter: 1
+  net.ipv4.conf.all.log_martians: 1
+  net.ipv4.conf.default.log_martians: 1
+  net.ipv4.icmp_echo_ignore_broadcasts: 1
+  net.ipv4.icmp_ignore_bogus_error_responses: 1
+  net.ipv4.tcp_syncookies: 1
+  net.ipv6.conf.all.accept_redirects: 0
+  net.ipv6.conf.default.accept_redirects: 0
+  net.ipv6.conf.all.accept_source_route: 0
+  net.ipv6.conf.default.accept_source_route: 0
+  # Kernel self-protection.
+  kernel.dmesg_restrict: 1
+  kernel.kptr_restrict: 2
+  kernel.unprivileged_bpf_disabled: 1     # cannot be set back to 0 without a reboot
+  net.core.bpf_jit_harden: 2
+  kernel.sysrq: 0
+  fs.suid_dumpable: 0
+  fs.protected_fifos: 2
+  dev.tty.ldisc_autoload: 0
+# IPv6 router advertisements ignored. Set false if the host gets its IPv6 address or route
+# from them (SLAAC, many clouds).
+yoda_hardening_ipv6_ignore_ra: true
+# More settings of your own, merged over the ones above (a value of null drops a setting).
+yoda_hardening_sysctl_extra: {}
+
+# Kernel modules that cannot be loaded (/etc/modprobe.d/yoda-hardening.conf).
+yoda_hardening_modules: true
+yoda_hardening_blocked_modules:
+  - freevxfs
+  - hfs
+  - hfsplus
+  - jffs2
+  - udf
+  - usb-storage
+  - dccp
+  - sctp
+  - rds
+  - tipc
+# squashfs is in the Yoda playbook's list too, but snaps (Ubuntu) need it: add it here if you
+# use no snaps.
+
+# firewalld installed and running, with these services open. Run this role before the provider
+# and public roles: they open the iRODS ports and a non-standard inbox port only in a running
+# firewalld. https is for a TLS proxy on the same host.
+yoda_hardening_firewalld: true
+yoda_hardening_firewalld_services: [ssh, https]

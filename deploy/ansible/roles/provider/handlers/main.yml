@@ -4,3 +4,9 @@
 - name: restart yoda-jobs
   ansible.builtin.systemd_service: {name: yoda-jobs, state: restarted}
   when: yoda_jobs
+
+- name: reload firewalld
+  ansible.builtin.command: firewall-cmd --reload
+
+- name: apply sysctl
+  ansible.builtin.command: sysctl -p /etc/sysctl.d/60-yoda-irods.conf

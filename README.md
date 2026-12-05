@@ -38,6 +38,7 @@ for a site.
 | The portal's look | a theme in `themes/` | [docs/portal-themes.md](docs/portal-themes.md) |
 | iRODS plugins (audit log, your own) | `irods.plugins` in `yoda.yml`; site entries in `plugins/` | [docs/plugins.md](docs/plugins.md) |
 | TLS, bot protection | your own proxy; `deploy/quickstart/Caddyfile` and `anubis/` are the reference | [docs/production.md](docs/production.md#tls-proxy) |
+| Host hardening (firewall, sysctl, iRODS hold) | Ansible variables, or the opt-in role `yoda.deploy.hardening` | [docs/hardening.md](docs/hardening.md) |
 
 ## Repository layout
 
@@ -56,7 +57,7 @@ where configuration flows: [docs/architecture.md](docs/architecture.md).
 | `versions.env` | Pinned upstream refs (ruleset, portal, Ansible, moai, the DataCite mock), iRODS and plugin versions, the image list |
 | `build/` | `build-packages.sh noble|el9` (packages into `dist/`, RPMs signed with `YODA_SIGNING_KEY`), `make-repo.sh` (signed apt and dnf repository), `build-images.sh [--plugins ...]`, `scan-images.sh [--gate]`, `update-upstream.sh` (show or pin the upstream Yoda release), `build-plugin.sh` (an iRODS plugin from source), `plugin-builds.py` (catalog builds for an iRODS release) |
 | `tests/` | `test-packages.sh noble|el9`, `test-repo.sh <repo>`, `test-quickstart.sh [--oidc] [--datacite-test] [--plugin NAME]`, `test-ansible.sh noble|el9 <repo> [next-repo]` (install, drift check and repair, update); unit tests in `components/yoda-admin/tests` |
-| `docs/` | The [user manual](docs/README.md): [architecture.md](docs/architecture.md), [quickstart.md](docs/quickstart.md) (from a fresh host, prerequisites included), [configuration.md](docs/configuration.md), [development.md](docs/development.md) (edit, debug and test with live reload), [portal-themes.md](docs/portal-themes.md), [plugins.md](docs/plugins.md), [releasing.md](docs/releasing.md), [migrating.md](docs/migrating.md) (from the Yoda playbook), [packages.md](docs/packages.md), [images.md](docs/images.md), [ansible.md](docs/ansible.md), [production.md](docs/production.md) |
+| `docs/` | The [user manual](docs/README.md): [architecture.md](docs/architecture.md), [quickstart.md](docs/quickstart.md) (from a fresh host, prerequisites included), [configuration.md](docs/configuration.md), [development.md](docs/development.md) (edit, debug and test with live reload), [portal-themes.md](docs/portal-themes.md), [plugins.md](docs/plugins.md), [releasing.md](docs/releasing.md), [migrating.md](docs/migrating.md) (from the Yoda playbook), [packages.md](docs/packages.md), [images.md](docs/images.md), [ansible.md](docs/ansible.md), [production.md](docs/production.md), [hardening.md](docs/hardening.md) |
 | `.github/workflows/` | `build.yml` (every push and PR; nightly also a publication on DataCite's test system), `release.yml` (tags), `upstream.yml` (daily upstream watch) |
 
 ## Quick start

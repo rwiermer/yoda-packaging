@@ -35,12 +35,14 @@ is described twice.
 
 9. [Production](production.md): topology, security, hardening, backups, monitoring, updates and
    recovery, with the recommended settings for a production zone.
-10. [Migrating](migrating.md): from a zone the upstream Yoda playbook set up.
+10. [Hardening](hardening.md): the host settings of the Yoda playbook and where each one is now:
+    on by default, the opt-in `yoda.deploy.hardening` role, or a checklist for hosts without Ansible.
+11. [Migrating](migrating.md): from a zone the upstream Yoda playbook set up.
 
 ## Part V: Working on Yoda
 
-11. [Development](development.md): live-reload development of the ruleset, portal and `yoda-admin`.
-12. [Releasing](releasing.md): versions, tags, the signed repository and images.
+12. [Development](development.md): live-reload development of the ruleset, portal and `yoda-admin`.
+13. [Releasing](releasing.md): versions, tags, the signed repository and images.
 
 ## Conventions
 

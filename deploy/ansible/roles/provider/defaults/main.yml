@@ -7,3 +7,10 @@ yoda_microservices: []
 # Run `yoda-admin zone upgrade` (first install and every upgrade).
 yoda_zone_upgrade: true
 yoda_jobs: true
+# Open the iRODS port (zone.port) and the parallel transfer ports (20000-20199) in firewalld when
+# it runs. Nothing is installed or started; false leaves the firewall alone.
+yoda_provider_firewall: true
+# TCP keepalive for long iRODS transfers behind stateful firewalls or NAT, as a sysctl drop-in
+# (/etc/sysctl.d/60-yoda-irods.conf), e.g. {time: 600, intvl: 60}. Empty: the kernel defaults
+# (7200 and 75 seconds, which are also what the Yoda playbook sets).
+yoda_tcp_keepalive: {}

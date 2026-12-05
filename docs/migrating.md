@@ -13,6 +13,7 @@ configured and upgraded changes. Every step can be rolled back until you remove 
 | Hundreds of `group_vars` | One `/etc/yoda/yoda.yml` (plus `yoda.d/` drop-ins); secrets in `/etc/yoda/secrets/` |
 | Templates (`rules_uu.cfg`, `flask.cfg`, DavRODS vhosts, `/etc/pam.d/irods`) | Rendered by `yoda-admin config render`, validated first |
 | Zone tasks in `yoda_rulesets` and `irods_icat` (groups, collections, schemas, terms, AVUs, anonymous user…) | Versioned, idempotent migrations: `yoda-admin zone upgrade` |
+| `yoda_database_indexes` (`irods_database_enable_yoda_indexes`, off by default upstream) | `database.yoda_indexes` (on by default): `yoda-admin zone upgrade` creates the same five indexes with `CREATE INDEX CONCURRENTLY` |
 | `irods` crontab entries (copy-to-vault, publication, revisions, notifications…) | `yoda-jobs.service` (`yoda-admin jobs list`) |
 | Portal and DavRODS inside the system Apache | `yoda-portal.service` (HTTP 8080) and `yoda-davrods.service` (HTTP 8081/8082) behind your TLS proxy |
 | Public server (`yoda_public`, `yoda_moai`, `yoda_landingpages`): Apache, moai, the `inbox` account | `yoda-public` package: `yoda-moai.service` (HTTP 8083, landing pages and `/oai`), `yoda-moai-update.timer`, the inbox in the system sshd |

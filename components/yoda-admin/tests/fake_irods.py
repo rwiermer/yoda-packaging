@@ -23,6 +23,10 @@ class FakeIrods:
         self.queries = 0        # iquest calls
         self.iquest_fails = False
         self.log = []           # every mutating command
+        self.pg_ext = set()     # catalog extensions
+        self.pg_idx = {}        # catalog index name -> valid ("t"/"f")
+        self.pg_env = None      # environment of the last psql call
+        self.pg_ext_denied = False
 
     def __call__(self, args, stdout=None, stderr=None, text=None, **kw):
         cmd, rest = args[0].rsplit("/", 1)[-1], args[1:]
@@ -95,6 +99,11 @@ class FakeIrods:
                     changed = True
             out = "Changed" if changed else ""
             self.log.append(args)
+        elif cmd == "psql":
+            self.pg_env = kw.get("env")
+            rc, out = self._psql(rest[rest.index("-tAc") + 1])
+            if rc:
+                return subprocess.CompletedProcess(args, rc, "", "ERROR: permission denied to create extension")
         elif cmd == "iquest":
             self.queries += 1
             rc, out = self._iquest(rest[-1])
@@ -107,6 +116,26 @@ class FakeIrods:
         else:
             raise AssertionError(f"unexpected command {args}")
         return subprocess.CompletedProcess(args, rc, out, "" if rc == 0 else "not found")
+
+    def _psql(self, sql):
+        m = re.match(r"(CREATE INDEX CONCURRENTLY IF NOT EXISTS|DROP INDEX CONCURRENTLY IF EXISTS) (\w+)", sql)
+        if sql.startswith("SELECT c.relname"):
+            return 0, "\n".join(f"{n}|{v}" for n, v in sorted(self.pg_idx.items()))
+        if sql.startswith("SELECT 1 FROM pg_extension"):
+            return 0, "1" if "pg_trgm" in self.pg_ext else ""
+        if sql.startswith("CREATE EXTENSION"):
+            if self.pg_ext_denied:
+                return 3, ""
+            self.pg_ext.add("pg_trgm")
+        elif m and m.group(1).startswith("CREATE"):
+            assert "pg_trgm" in self.pg_ext and "gin_trgm_ops" in sql
+            self.pg_idx[m.group(2)] = "t"
+        elif m:
+            self.pg_idx.pop(m.group(2), None)
+        else:
+            raise AssertionError(f"unexpected SQL {sql}")
+        self.log.append(["psql", sql])
+        return 0, ""
 
     def _iquest(self, q):
         """The three queries of zone.SchemaState: collections, data objects, one collection AVU."""

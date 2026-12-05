@@ -107,7 +107,8 @@ sudo useradd --system --gid irods --home-dir /var/lib/irods --shell /bin/bash ir
 ## 3. The catalog database
 
 Skip this if your DBA provides the database. On the provider, with the distribution's PostgreSQL
-(on EL9: `postgresql-setup --initdb` first, and switch `ident` to `scram-sha-256` for
+(on EL9: install `postgresql-server` and `postgresql-contrib`, which has the `pg_trgm` extension
+of Yoda's catalog indexes, run `postgresql-setup --initdb`, and switch `ident` to `scram-sha-256` for
 `127.0.0.1/32` and `::1/128` in `pg_hba.conf`):
 
 ```sh

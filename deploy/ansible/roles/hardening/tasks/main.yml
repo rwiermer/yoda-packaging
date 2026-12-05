@@ -1,0 +1,60 @@
+# Opt-in host baseline: see defaults/main.yml and docs/hardening.md.
+- name: Drop-in directories (minimal images may lack them)
+  ansible.builtin.file: {path: "{{ item }}", state: directory, mode: "0755"}
+  loop: [/etc/sysctl.d, /etc/modprobe.d]
+- name: Hardening sysctl settings
+  ansible.builtin.copy:
+    dest: /etc/sysctl.d/61-yoda-hardening.conf
+    mode: "0644"
+    content: |
+      # yoda.deploy.hardening (yoda_hardening_sysctl_settings, yoda_hardening_sysctl_extra)
+      {% for k, v in _settings | dictsort if v is not none %}
+      {{ k }} = {{ v }}
+      {% endfor %}
+  vars:
+    _ra: "{{ {'net.ipv6.conf.all.accept_ra': 0, 'net.ipv6.conf.default.accept_ra': 0}
+             if yoda_hardening_ipv6_ignore_ra else {} }}"
+    _settings: "{{ yoda_hardening_sysctl_settings | combine(_ra, yoda_hardening_sysctl_extra) }}"
+  when: yoda_hardening_sysctl
+  notify: apply hardening sysctl
+
+- name: No hardening sysctl settings (yoda_hardening_sysctl false; a reboot restores the defaults)
+  ansible.builtin.file: {path: /etc/sysctl.d/61-yoda-hardening.conf, state: absent}
+  when: not yoda_hardening_sysctl
+
+- name: Kernel modules that cannot be loaded
+  ansible.builtin.copy:
+    dest: /etc/modprobe.d/yoda-hardening.conf
+    mode: "0644"
+    content: |
+      # yoda.deploy.hardening (yoda_hardening_blocked_modules)
+      {% for m in yoda_hardening_blocked_modules %}
+      blacklist {{ m }}
+      install {{ m }} /bin/false
+      {% endfor %}
+  when: yoda_hardening_modules
+
+- name: No blocked kernel modules (yoda_hardening_modules false)
+  ansible.builtin.file: {path: /etc/modprobe.d/yoda-hardening.conf, state: absent}
+  when: not yoda_hardening_modules
+
+- name: firewalld
+  when: yoda_hardening_firewalld
+  block:
+    - name: firewalld installed
+      ansible.builtin.package: {name: firewalld, state: present}
+
+    - name: firewalld running
+      ansible.builtin.systemd_service: {name: firewalld, state: started, enabled: true}
+      when: not ansible_check_mode
+
+    - name: Services open in firewalld
+      ansible.builtin.command: firewall-cmd --permanent --add-service={{ item }}
+      loop: "{{ yoda_hardening_firewalld_services }}"
+      register: _fw
+      changed_when: "'ALREADY_ENABLED' not in _fw.stderr"
+      notify: reload firewalld (hardening)
+
+# Before the next roles: they open their ports only in a running firewalld.
+- name: Apply the changes now
+  ansible.builtin.meta: flush_handlers

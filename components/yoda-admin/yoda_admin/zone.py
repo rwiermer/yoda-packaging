@@ -377,6 +377,90 @@ def s_token_database(c: Ctx) -> None:
     c.changed.append("token database")
 
 
+# Yoda's catalog indexes (upstream role yoda_database_indexes): trigram GIN indexes that the
+# portal's search and browse queries (UPPER(...) LIKE '%...%') use.
+CATALOG_INDEXES = {
+    "idx_yoda_coll1": ("r_coll_main", "coll_name"),
+    "idx_yoda_coll2": ("r_coll_main", "parent_coll_name"),
+    "idx_yoda_data1": ("r_data_main", "data_name"),
+    "idx_yoda_meta1": ("r_meta_main", "meta_attr_value"),
+    "idx_yoda_meta2": ("r_meta_main", "meta_attr_unit"),
+}
+
+
+def _catalog_password() -> Optional[str]:
+    """The catalog password: the secret (root, containers), else the copy iRODS itself reads in
+    server_config.json (zone upgrade runs as the iRODS service account, the secret is root's)."""
+    from . import secrets
+    try:
+        pw = secrets.read("icat_db_password")
+    except OSError:      # present but root's (0600): the usual case as the service account
+        pw = None
+    if pw:
+        return pw
+    try:
+        import json
+        with open(paths.p("/etc/irods/server_config.json")) as fh:
+            return json.load(fh)["plugin_configuration"]["database"]["password"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def _catalog_sql(c: Ctx, sql: str, write: bool = True) -> str:
+    """Run one statement on the catalog as its owner (yoda.yml database section)."""
+    if c.dry_run and write:
+        print("    would run SQL:", sql)
+        return ""
+    db = c.full["database"]
+    pw = _catalog_password()
+    if pw is None:
+        raise ZoneError("catalog indexes: no catalog password (secret icat_db_password or "
+                        "/etc/irods/server_config.json); set database.yoda_indexes: false to skip them")
+    p = subprocess.run(["psql", "-X", "-h", str(db["host"]), "-p", str(db["port"]), "-U", db["user"],
+                        "-d", db["name"], "-v", "ON_ERROR_STOP=1", "-tAc", sql],
+                       env=dict(os.environ, PGPASSWORD=pw, PGCONNECT_TIMEOUT="10"),
+                       stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    if p.returncode != 0:
+        raise ZoneError(f"catalog indexes: {sql.split('(')[0].strip()} failed: {p.stderr.strip()}")
+    return p.stdout
+
+
+def s_catalog_indexes(c: Ctx) -> None:
+    """Yoda's trigram indexes on the catalog (database.yoda_indexes). Built CONCURRENTLY, so a
+    large catalog stays writable meanwhile; a build that was interrupted leaves an invalid index,
+    which is dropped and built again."""
+    want = c.full["database"]["yoda_indexes"]
+    names = ", ".join(f"'{n}'" for n in CATALOG_INDEXES)
+    rows = _catalog_sql(c, "SELECT c.relname, i.indisvalid FROM pg_class c JOIN pg_index i "
+                           f"ON i.indexrelid = c.oid WHERE c.relname IN ({names})", write=False)
+    have = dict(r.split("|", 1) for r in rows.split() if "|" in r)
+    if not want:
+        for name in sorted(set(have) & set(CATALOG_INDEXES)):
+            _catalog_sql(c, f"DROP INDEX CONCURRENTLY IF EXISTS {name}")
+            c.changed.append(f"dropped catalog index {name}")
+        return
+    ext = _catalog_sql(c, "SELECT 1 FROM pg_extension WHERE extname = 'pg_trgm'", write=False).strip()
+    if ext != "1":
+        try:
+            # pg_trgm is a trusted extension (PostgreSQL 13+): the database owner may create it.
+            _catalog_sql(c, "CREATE EXTENSION IF NOT EXISTS pg_trgm")
+        except ZoneError as e:
+            hint = ("Install the PostgreSQL contrib package on the database host (EL: postgresql-contrib)"
+                    if "control file" in str(e) else
+                    "The catalog role may not create it: have a database superuser run "
+                    f"CREATE EXTENSION pg_trgm; in database {c.full['database']['name']}")
+            raise ZoneError(f"{e}\n  {hint}, or set database.yoda_indexes: false.") from None
+        c.changed.append("catalog extension pg_trgm")
+    for name, (table, column) in CATALOG_INDEXES.items():
+        if have.get(name) == "t":
+            continue
+        if name in have:
+            _catalog_sql(c, f"DROP INDEX CONCURRENTLY IF EXISTS {name}")
+        _catalog_sql(c, f"CREATE INDEX CONCURRENTLY IF NOT EXISTS {name} ON {table} "
+                        f"USING gin (UPPER({column}) gin_trgm_ops)")
+        c.changed.append(f"catalog index {name}")
+
+
 SYNC: List[Tuple[str, Callable[[Ctx], None]]] = [
     ("metadata schemas", s_schemas),
     ("terms", lambda c: s_put_once(c, "terms")),
@@ -387,6 +471,7 @@ SYNC: List[Tuple[str, Callable[[Ctx], None]]] = [
     ("datarequest module", s_datarequest),
     ("grid configuration", s_grid_config),
     ("token database", s_token_database),
+    ("catalog indexes", s_catalog_indexes),
 ]
 
 
