@@ -184,6 +184,40 @@
 - name: iRODS running
   ansible.builtin.systemd_service: {name: irods, state: started, enabled: true, daemon_reload: true}
 
+# Clients reach the provider on zone.port; parallel transfers use the server port range that
+# yoda-admin provider setup writes (server_port_range_start/end).
+- name: Is firewalld running?
+  ansible.builtin.command: systemctl is-active firewalld
+  check_mode: false
+  register: _firewalld
+  failed_when: false
+  changed_when: false
+  when: yoda_provider_firewall
+
+- name: iRODS ports open in firewalld
+  ansible.builtin.command: firewall-cmd --permanent --add-port={{ item }}
+  loop: ["{{ yoda_effective.zone.port }}/tcp", 20000-20199/tcp]
+  register: _fw
+  changed_when: "'ALREADY_ENABLED' not in _fw.stderr"
+  when: yoda_provider_firewall and _firewalld.rc | default(1) == 0
+  notify: reload firewalld
+
+- name: TCP keepalive for iRODS connections (yoda_tcp_keepalive)
+  ansible.builtin.copy:
+    dest: /etc/sysctl.d/60-yoda-irods.conf
+    mode: "0644"
+    content: |
+      # yoda.deploy.provider (yoda_tcp_keepalive): long iRODS transfers through stateful firewalls
+      {% for k, v in yoda_tcp_keepalive.items() %}
+      net.ipv4.tcp_keepalive_{{ k }} = {{ v }}
+      {% endfor %}
+  when: yoda_tcp_keepalive | length > 0
+  notify: apply sysctl
+
+- name: No TCP keepalive drop-in (yoda_tcp_keepalive empty)
+  ansible.builtin.file: {path: /etc/sysctl.d/60-yoda-irods.conf, state: absent}
+  when: yoda_tcp_keepalive | length == 0
+
 - name: Apply pending restarts before the zone upgrade
   ansible.builtin.meta: flush_handlers
 

@@ -60,6 +60,7 @@ but test that before relying on it; the simple rule is one collection version pe
 | `yoda.deploy.davrods` | DavRODS (HTTP on `davrods.listen` and `davrods.anonymous_listen`, behind your TLS proxy) |
 | `yoda.deploy.public` | The public host: landing pages and OAI-PMH (HTTP on `public.listen`), the harvest timer and the SSH inbox (system sshd, user `inbox`) |
 | `yoda.deploy.publication_keys` | Pins the publication SSH keys both ways: the provider's key on the inbox, the inbox's host key on the provider |
+| `yoda.deploy.hardening` | Opt-in host baseline (sysctl, kernel modules, firewalld): not in the playbooks, add it to your play ([hardening.md](hardening.md)) |
 
 Two playbooks combine them:
 
@@ -209,6 +210,7 @@ Every variable with its default. Settings of Yoda itself are not variables: they
 | `yoda_package_cache_valid_time` | `3600` | repository | seconds before a run refreshes the package index |
 | `yoda_irods_version` | `5.0.2` | repository, provider, davrods | the iRODS release every role installs; change it to upgrade iRODS |
 | `yoda_irods_plugin_version` | `5.0.1` | provider | release of the iRODS plugins built for it |
+| `yoda_irods_hold` | `true` | repository | hold the iRODS packages at `yoda_irods_version` (apt pin, dnf versionlock) so OS updates cannot move them |
 | `yoda_update` | `true` | config | install Yoda updates within the channel on every run |
 | `yoda_packages` | all Yoda packages | config | the Yoda packages the roles may install and update |
 | `yoda_config` | `{}` | config | `/etc/yoda/yoda.yml` as a dict |
@@ -221,10 +223,13 @@ Every variable with its default. Settings of Yoda itself are not variables: they
 | `yoda_zone_upgrade` | `true` | provider | run `yoda-admin zone upgrade` (first install and every update) |
 | `yoda_jobs` | `true` | provider | enable the Yoda jobs timer |
 | `yoda_microservices` | `[]` | provider | deprecated: extra packages; use `irods.plugins` instead |
+| `yoda_provider_firewall` | `true` | provider | open `zone.port` and the transfer ports 20000-20199 in firewalld, when firewalld runs |
+| `yoda_tcp_keepalive` | `{}` | provider | TCP keepalive drop-in, e.g. `{time: 600, intvl: 60}`; empty: kernel defaults |
 | `yoda_portal_state` | `started` | portal | state of the portal service |
 | `yoda_public_firewall` | `true` | public | open a non-standard `publication.public_ssh_port` in firewalld on EL9 |
 | `yoda_publication_provider` | first host in `yoda` | publication_keys | the provider whose key is pinned |
 | `yoda_publication_public` | first host in `yoda_public`, else the provider | publication_keys | the public host whose key is pinned |
+| `yoda_hardening_*` | see [hardening.md](hardening.md#the-yodadeployhardening-role) | hardening | each part of the opt-in baseline |
 
 ## One host
 
@@ -365,6 +370,10 @@ for example during a change freeze; the check then no longer reports pending upd
 iRODS stays at `yoda_irods_version`. To upgrade it, change `yoda_irods_version` (and
 `yoda_irods_plugin_version` if the plugins have a new release) to versions the Yoda release
 supports; the run installs them together with the matching plugins and restarts the server.
+The repository role holds the iRODS packages at that version
+(`/etc/apt/preferences.d/yoda-irods.pref`, or a marked block in
+`/etc/dnf/plugins/versionlock.list`) and moves the hold in the same run, so `apt upgrade` or
+`dnf upgrade` between runs cannot move iRODS away from its plugins. All other OS updates stay on.
 Which versions fit and what to check first: [plugins.md](plugins.md#upgrading-irods).
 
 ### Rotating secrets

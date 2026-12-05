@@ -11,3 +11,7 @@ yoda_package_cache_valid_time: 3600
 # Yoda release (versions.env). Change it here only, to upgrade iRODS.
 yoda_irods_version: 5.0.2
 yoda_irods_plugin_version: 5.0.1
+# Hold the iRODS packages at yoda_irods_version (apt pin, dnf versionlock), so an OS update
+# cannot move iRODS away from its plugins (each depends on one exact irods-runtime). Other
+# updates stay on. The roles move the hold when yoda_irods_version changes.
+yoda_irods_hold: true

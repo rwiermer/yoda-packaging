@@ -1,3 +1,7 @@
+- name: iRODS packages the hold covers (plugin packages depend on one exact irods-runtime)
+  ansible.builtin.set_fact:
+    _irods_held: [irods-runtime, irods-icommands, irods-server, irods-database-plugin-postgres, irods-dev]
+
 - name: Check the repository URL
   ansible.builtin.assert:
     that: yoda_repo_url | length > 0
@@ -48,6 +52,26 @@
       register: _irods_apt_repo
       when: yoda_irods_repo
 
+    - name: iRODS held at yoda_irods_version (apt pin)
+      ansible.builtin.copy:
+        dest: /etc/apt/preferences.d/yoda-irods.pref
+        mode: "0644"
+        content: |
+          # yoda.deploy.repository: iRODS stays at the release this Yoda deployment pins
+          # (yoda_irods_version); the role moves the pin on an iRODS upgrade.
+          Package: {{ _irods_held | join(' ') }}
+          Pin: version {{ yoda_irods_version }}-0~*
+          Pin-Priority: 1001
+
+          Package: irods-rule-engine-plugin-python
+          Pin: version {{ yoda_irods_plugin_version }}-0+{{ yoda_irods_version }}~*
+          Pin-Priority: 1001
+      when: yoda_irods_repo and yoda_irods_hold
+
+    - name: No iRODS hold (yoda_irods_hold false)
+      ansible.builtin.file: {path: /etc/apt/preferences.d/yoda-irods.pref, state: absent}
+      when: not (yoda_irods_repo and yoda_irods_hold)
+
     - name: Refresh the package index (new repositories)
       ansible.builtin.apt: {update_cache: true}
       when: _yoda_apt_repo is changed or _irods_apt_repo is changed
@@ -86,6 +110,37 @@
         gpgkey: "{{ yoda_irods_key_url }}"
         metadata_expire: "{{ yoda_package_cache_valid_time }}"
       when: yoda_irods_repo
+
+    - name: dnf versionlock plugin (iRODS hold)
+      ansible.builtin.dnf: {name: python3-dnf-plugin-versionlock, state: present}
+      when: yoda_irods_repo and yoda_irods_hold
+
+    # The lines `dnf versionlock add` writes, in a block of their own: other locks stay.
+    - name: iRODS held at yoda_irods_version (dnf versionlock)
+      ansible.builtin.blockinfile:
+        path: /etc/dnf/plugins/versionlock.list
+        create: true
+        mode: "0644"
+        marker: "# {mark} yoda.deploy.repository: iRODS at yoda_irods_version"
+        block: |
+          {% for p in _irods_held %}
+          {{ p }}-0:{{ yoda_irods_version }}-0.{{ _el }}.*
+          {% endfor %}
+          irods-rule-engine-plugin-python-0:{{ yoda_irods_plugin_version }}-0.{{ _el }}+{{ yoda_irods_version }}.*
+      vars: {_el: "el{{ ansible_facts['distribution_major_version'] }}"}
+      when: yoda_irods_repo and yoda_irods_hold
+
+    - name: Is there a versionlock list?
+      ansible.builtin.stat: {path: /etc/dnf/plugins/versionlock.list}
+      register: _vlock
+      when: not (yoda_irods_repo and yoda_irods_hold)
+
+    - name: No iRODS hold (yoda_irods_hold false)
+      ansible.builtin.blockinfile:
+        path: /etc/dnf/plugins/versionlock.list
+        marker: "# {mark} yoda.deploy.repository: iRODS at yoda_irods_version"
+        state: absent
+      when: not (yoda_irods_repo and yoda_irods_hold) and _vlock.stat.exists
 
     - name: Package metadata is recent (also in check mode; see above)
       ansible.builtin.command: >-
