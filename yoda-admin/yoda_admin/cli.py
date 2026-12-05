@@ -234,6 +234,15 @@ def plugins_cmd(a) -> int:
         if a.action == "show":
             print(json.dumps(plugins.show(a.name), indent=2))
             return 0
+        if a.action == "enable":
+            r = plugins.enable(a.name, a.profile)
+            print(f"plugin {a.name} enabled: {r['dropin']}")
+            for n in r["secrets"]:
+                print(f"secret {n}: generated")
+            return 0
+        if a.action == "disable":
+            print(f"plugin {a.name} " + ("disabled" if plugins.disable(a.name) else "had no drop-in"))
+            return 0
         if a.action == "verify":
             full = cfgmod.with_defaults(_load(a))
             missing = plugins.missing_objects(full)
@@ -312,6 +321,10 @@ def main(argv: List[str] = None) -> int:
     pli.add_argument("--files", metavar="DIR", help="also install the .deb or .rpm files in DIR")
     pli.add_argument("--dry-run", action="store_true")
     pls.add_parser("verify", help="fail when an enabled plugin's shared object is not installed")
+    ple = pls.add_parser("enable", help="turn a catalog plugin on in yoda.d/40-plugin-NAME.yml, make its secrets")
+    ple.add_argument("name")
+    ple.add_argument("--profile", help="take the settings from the entry's <profile>.config, e.g. quickstart")
+    pls.add_parser("disable", help="remove yoda.d/40-plugin-NAME.yml").add_argument("name")
 
     s = sub.add_parser("secrets", help="manage secret files")
     ss = s.add_subparsers(dest="action", required=True)
