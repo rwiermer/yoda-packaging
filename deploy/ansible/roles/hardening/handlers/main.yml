@@ -1,0 +1,6 @@
+- name: apply hardening sysctl
+  # -e: a key this kernel does not have is skipped, not an error
+  ansible.builtin.command: sysctl -e -p /etc/sysctl.d/61-yoda-hardening.conf
+
+- name: reload firewalld (hardening)
+  ansible.builtin.command: firewall-cmd --reload
