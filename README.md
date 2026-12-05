@@ -10,6 +10,30 @@ the deployment part of the main Yoda repository.
 
 Status: prototype, packaging Yoda v2.1.4 on iRODS 5.0.2. Design: [Yoda as packages and containers](https://claude.ai/artifact/AnnBNM8GnGLmZRQvrU4x4E).
 
+## Start here
+
+Pick the way you run Yoda; each guide starts from a fresh host.
+
+| You want to | Use | Guide |
+|---|---|---|
+| Try Yoda, demo it, or develop the ruleset, portal or a theme | the quickstart: `quickstart/yoda` on one Docker host | [docs/quickstart.md](docs/quickstart.md), then [docs/development.md](docs/development.md) |
+| Run Yoda on VMs | the Ansible collection `yoda.deploy` (installs the packages) | [ansible/README.md](ansible/README.md) |
+| Install the packages yourself, or move from the Yoda playbook | the deb/rpm repository | [Installing from the package repository](#installing-from-the-package-repository), [docs/migrating.md](docs/migrating.md) |
+
+What you adapt is the same in all three: `/etc/yoda` (the quickstart's `config/`). Everything else
+is generated from it or ships in the packages and images, so you do not edit or fork this repository
+for a site.
+
+| To change | Edit | Guide |
+|---|---|---|
+| Any Yoda setting (zone, URLs, features, portal, DavRODS, publication) | `yoda.yml` and drop-ins in `yoda.d/` | [docs/configuration.md](docs/configuration.md) |
+| Passwords and keys | `secrets/` (`yoda-admin secrets set`) | [docs/configuration.md](docs/configuration.md) |
+| The portal's look | a theme in `themes/` | [docs/portal-themes.md](docs/portal-themes.md) |
+| iRODS plugins (audit log, your own) | `irods.plugins` in `yoda.yml`; site entries in `plugins/` | [docs/plugins.md](docs/plugins.md) |
+| TLS, bot protection | your own proxy; the quickstart's `Caddyfile` and `anubis/` are the reference | [ansible/README.md](ansible/README.md) |
+
+## Repository layout
+
 | Path | What it is |
 |---|---|
 | `versions.env` | Pinned upstream refs (ruleset, portal, Ansible, moai, the DataCite mock) and iRODS/plugin versions |
@@ -31,7 +55,7 @@ prerequisites: [docs/quickstart.md](docs/quickstart.md). In short:
 
 ```sh
 cd quickstart
-./yoda init --registry ghcr.io/rwiermer --version 2.1.4   # the released, signed images; --oidc: test IdP
+./yoda init --registry ghcr.io/rwiermer   # the released, signed images of this checkout's version; --oidc: test IdP
 ./yoda up
 ./yoda demo                                    # optional: demo users, groups and sample data
 ```

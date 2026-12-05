@@ -12,5 +12,6 @@ case "$TARGET" in
 esac
 CA_ARGS=()
 if [ -n "${BUILD_CA_BUNDLE:-}" ]; then CA_ARGS=(-v "$BUILD_CA_BUNDLE:/build/ca.crt:ro"); fi
-$DOCKER run --rm "${CA_ARGS[@]}" -v "$DIST:/dist:ro" -v "$HERE/tests:/tests:ro" -e TARGET="$TARGET" \
+$DOCKER run --rm "${CA_ARGS[@]}" -v "$DIST:/dist:ro" -v "$HERE/tests:/tests:ro" \
+  --env-file "$HERE/versions.env" -e TARGET="$TARGET" \
   "$IMAGE" bash /tests/inside-test-packages.sh

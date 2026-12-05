@@ -101,13 +101,13 @@ if [ "$TARGET" = noble ]; then
     | gpg --dearmor > /usr/share/keyrings/irods.gpg
   echo "deb [arch=amd64 signed-by=/usr/share/keyrings/irods.gpg] https://packages.irods.org/apt/ noble main" > /etc/apt/sources.list.d/irods.list
   apt-get update -qq >/dev/null
-  apt-get install -y -qq irods-runtime=5.0.2-0~noble /dist/davrods-*.deb /dist/yoda-davrods_*.deb >/tmp/dav.log 2>&1 \
+  apt-get install -y -qq "irods-runtime=${IRODS_VERSION:?}-0~noble" /dist/davrods-*.deb /dist/yoda-davrods_*.deb >/tmp/dav.log 2>&1 \
     || { tail -20 /tmp/dav.log; fail "install yoda-davrods"; }
 else
   dnf -q -y install epel-release >/dev/null   # irods-runtime needs fmt and spdlog from EPEL
   rpm --import https://packages.irods.org/irods-signing-key.asc
   curl -fsSL -o /etc/yum.repos.d/renci-irods.yum.repo https://packages.irods.org/renci-irods.yum.repo
-  dnf -q -y install irods-runtime-5.0.2 /dist/davrods-*.rpm /dist/yoda-davrods-*.rpm >/tmp/dav.log 2>&1 \
+  dnf -q -y install "irods-runtime-${IRODS_VERSION:?}" /dist/davrods-*.rpm /dist/yoda-davrods-*.rpm >/tmp/dav.log 2>&1 \
     || { tail -20 /tmp/dav.log; fail "install yoda-davrods"; }
 fi
 pass "yoda-davrods installed with davrods and irods-runtime"

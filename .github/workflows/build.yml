@@ -46,7 +46,7 @@ jobs:
             core=false quickstart=false ansible=false pluginbuild=false
             while IFS= read -r f; do
               case "$f" in
-                build/build-plugin.sh) pluginbuild=true ;;
+                build/build-plugin.sh|plugins/audit-amqp.yml|.github/workflows/build.yml) pluginbuild=true ;;
               esac
               case "$f" in
                 *.md|docs/*|LICENSE) ;;
@@ -188,8 +188,10 @@ jobs:
       - uses: actions/checkout@v4
       - name: Build the audit plugin from source
         run: |
+          # The version the catalog pins (plugins/audit-amqp.yml), so a bump there is built here too.
+          v="$(sed -n 's/^version: *//p' plugins/audit-amqp.yml)"
           build/build-plugin.sh --deps irods-externals-qpid-proton0.36.0-3 \
-            https://github.com/irods/irods_rule_engine_plugin_audit_amqp.git 5.0.1 ${{ matrix.target }} "$RUNNER_TEMP/out"
+            https://github.com/irods/irods_rule_engine_plugin_audit_amqp.git "$v" ${{ matrix.target }} "$RUNNER_TEMP/out"
           ls -l "$RUNNER_TEMP/out"
           f="$(ls "$RUNNER_TEMP"/out/irods-rule-engine-plugin-audit-amqp* | head -1)"
           case "$f" in
