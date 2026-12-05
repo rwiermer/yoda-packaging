@@ -100,42 +100,8 @@ jobs:
         run: |
           sudo apt-get install -y -qq python3-requests
           sudo env PATH="$PATH" YODA_REGISTRY="$REGISTRY" tests/test-quickstart.sh
-      - name: Scan (fail on fixable critical vulnerabilities)
-        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
-        with:
-          scan-type: image
-          image-ref: ${{ env.REGISTRY }}yoda-portal:${{ needs.meta.outputs.version }}
-          severity: CRITICAL
-          ignore-unfixed: true
-          exit-code: '1'
-          trivyignores: .trivyignore
-      - name: Scan provider
-        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
-        with:
-          scan-type: image
-          image-ref: ${{ env.REGISTRY }}yoda-provider:${{ needs.meta.outputs.version }}
-          severity: CRITICAL
-          ignore-unfixed: true
-          exit-code: '1'
-          trivyignores: .trivyignore
-      - name: Scan davrods
-        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
-        with:
-          scan-type: image
-          image-ref: ${{ env.REGISTRY }}yoda-davrods:${{ needs.meta.outputs.version }}
-          severity: CRITICAL
-          ignore-unfixed: true
-          exit-code: '1'
-          trivyignores: .trivyignore
-      - name: Scan public
-        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
-        with:
-          scan-type: image
-          image-ref: ${{ env.REGISTRY }}yoda-public:${{ needs.meta.outputs.version }}
-          severity: CRITICAL
-          ignore-unfixed: true
-          exit-code: '1'
-          trivyignores: .trivyignore
+      - name: Scan (fail on fixable critical vulnerabilities not in .trivyignore)
+        run: build/scan-images.sh --gate "$REGISTRY"
       - name: Push, sign and attest
         env:
           V: ${{ needs.meta.outputs.version }}
@@ -152,7 +118,8 @@ jobs:
           }
           # yoda-datacite-mock is for tests and the quickstart only, released so that the quickstart
           # can publish from the released images too (./yoda init --registry).
-          for img in provider portal davrods public datacite-mock; do
+          . ./versions.env
+          for img in ${YODA_IMAGES//,/ }; do
             src="${REGISTRY}yoda-$img:$V"
             for t in "$V" "$FULL" "$CHANNEL"; do
               docker tag "$src" "${REGISTRY}yoda-$img:$t"

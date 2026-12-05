@@ -246,8 +246,9 @@ PUB
     echo "OIDC: test IdP https://$IDP$SFX, user researcher@$MAILDOMAIN, password in config/secrets/oidc_test_user_password"
   fi
   echo "config/ created for $DOMAIN. Review config/yoda.yml, then: ./yoda up"
-  if [ -n "$REG" ]; then echo "Images: ${REG}yoda-{provider,portal,davrods,public,datacite-mock}:$VERSION"
-  else echo "Images: yoda-{provider,portal,davrods,public,datacite-mock}:$VERSION, built locally"; fi
+  imgs="$(. ../versions.env; echo "$YODA_IMAGES")"
+  if [ -n "$REG" ]; then echo "Images: ${REG}yoda-{$imgs}:$VERSION"
+  else echo "Images: yoda-{$imgs}:$VERSION, built locally"; fi
   echo "Host ports: portal $PORT, WebDAV $DAV_PORT, anonymous WebDAV $ANON_PORT, published data $PUB_PORT, iRODS $IRODS_PORT"
   if [ -n "$PUBLICATION" ]; then echo "Publication: on, DataCite $DATACITE (config/yoda.d/30-publication.yml)"; fi
   echo "Admin password (iRODS user rods): config/secrets/irods_admin_password"
