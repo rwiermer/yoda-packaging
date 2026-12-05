@@ -145,23 +145,6 @@
   changed_when: false
   when: not ansible_check_mode    # a check installs nothing
 
-- name: Is the PostgreSQL ODBC driver registered?
-  ansible.builtin.command: odbcinst -q -d -n PostgreSQL
-  check_mode: false
-  register: _odbc_q
-  failed_when: false
-  changed_when: ansible_check_mode and _odbc_q.rc != 0
-
-- name: PostgreSQL ODBC driver registered for iRODS
-  when: _odbc_q.rc != 0
-  ansible.builtin.shell: |
-    for d in /usr/lib/x86_64-linux-gnu/odbc/psqlodbcw.so /usr/lib64/psqlodbcw.so; do [ -f "$d" ] && break; done
-    printf '[PostgreSQL]\nDescription=PostgreSQL\nDriver=%s\n' "$d" | odbcinst -i -d -r >/dev/null
-    echo changed
-  args: {executable: /bin/bash}
-  register: _odbc
-  changed_when: "'changed' in _odbc.stdout"
-
 - name: Yoda ruleset and PAM stack
   ansible.builtin.package:
     name: [yoda-ruleset, yoda-pam]
@@ -178,29 +161,14 @@
   changed_when: "'changed: none' not in _render_irods.stdout"
   notify: restart irods
 
-- name: Is iRODS set up?
-  ansible.builtin.stat: {path: /etc/irods/server_config.json}
-  register: _server_config
-
-- name: First-time iRODS setup from yoda.yml and the secrets
-  when: not _server_config.stat.exists
-  block:
-    - name: setup_irods.py input (from yoda.yml and the secrets)
-      ansible.builtin.command: /usr/lib/yoda/provider/provider-config.py /etc/irods/setup_provider.json
-
-    # Its last step, a put/get test right after a server restart, can race the restart; the
-    # setup is complete by then, and the zone is checked below once systemd runs the server.
-    - name: setup_irods.py
-      ansible.builtin.command: python3 /var/lib/irods/scripts/setup_irods.py --json_configuration_file=/etc/irods/setup_provider.json
-      register: _setup
-      failed_when: _setup.rc != 0 and 'Post-install test failed' not in _setup.stderr
-
-    - name: Stop the server setup_irods.py started (systemd runs it from now on)
-      ansible.builtin.shell: pkill -u irods irodsServer || true; sleep 3
-      changed_when: false
-  always:
-    - name: Remove the setup input (holds secrets)
-      ansible.builtin.file: {path: /etc/irods/setup_provider.json, state: absent}
+# The same command the container entrypoint runs: registers the ODBC driver, then runs
+# setup_irods.py on an empty catalog, or writes what it would have written when the catalog
+# already holds the zone (a rebuilt host). Once server_config.json exists it changes nothing.
+- name: iRODS set up from yoda.yml and the secrets (first install)
+  ansible.builtin.command: yoda-admin provider setup{{ ' --check' if ansible_check_mode else '' }}
+  check_mode: false
+  register: _setup
+  changed_when: "'changed: none' not in _setup.stdout"
 
 - name: Ruleset hooked into iRODS (links, rule bases, exec scripts)
   ansible.builtin.command: /usr/sbin/yoda-ruleset-enable{{ ' --check' if ansible_check_mode else '' }}
@@ -219,15 +187,9 @@
 - name: Apply pending restarts before the zone upgrade
   ansible.builtin.meta: flush_handlers
 
-- name: iRODS answers the service account
+- name: iRODS answers the service account (signs it in again when needed)
   when: not ansible_check_mode    # a check does not start a stopped server
-  ansible.builtin.command: runuser -u irods -- ils /{{ _zone_name }}
-  args: {chdir: /}
-  vars: {_zone_name: "{{ yoda_effective.zone.name }}"}
-  register: _ils
-  retries: 30
-  delay: 2
-  until: _ils.rc == 0
+  ansible.builtin.command: yoda-admin provider login --wait 60
   changed_when: false
 
 # In check mode a dry run: pending migrations and content out of sync count as changes (and so
