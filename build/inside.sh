@@ -37,6 +37,9 @@ VER="$YODA_VERSION-$YODA_PKG_RELEASE"
 echo "== yoda-admin"
 mkdir -p "$ST/admin/usr/lib/yoda/admin"
 rsync -a --exclude __pycache__ "$P/yoda-admin/yoda_admin" "$ST/admin/usr/lib/yoda/admin/"
+# The iRODS plugin catalog (plugins/*.yml): what `yoda-admin plugins` installs and configures.
+mkdir -p "$ST/admin/usr/share/yoda/admin/plugins"
+cp "$P"/plugins/*.yml "$ST/admin/usr/share/yoda/admin/plugins/"
 echo "$VER" > "$ST/admin/VERSION"
 
 echo "== yoda-ruleset $YODA_RULESET_REF (Python $($PY_RULESET -V))"

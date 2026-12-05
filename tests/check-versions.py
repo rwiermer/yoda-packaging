@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """The pins in versions.env are repeated where a tool needs them literally (Dockerfile ARGs,
 the Ansible collection). Fail when one drifts, so updating versions.env alone is noticed."""
+import glob
 import os
 import re
 import sys
@@ -20,12 +21,30 @@ def expect(where, got, want):
 repo = yaml.safe_load(open(os.path.join(here, "ansible/roles/repository/defaults/main.yml")))
 expect("ansible yoda_irods_version", repo["yoda_irods_version"], env["IRODS_VERSION"])
 expect("ansible yoda_irods_plugin_version", repo["yoda_irods_plugin_version"], env["IRODS_PLUGIN_VERSION"])
-prov = yaml.safe_load(open(os.path.join(here, "ansible/roles/provider/defaults/main.yml")))
-msvc = {m["name"]: m["deb"] for m in prov["yoda_microservices"]}
-if f"-{env['IRODS_UU_MSVC_VERSION']}-" not in msvc["irods-uu-microservices"]:
-    errors.append("ansible provider: irods-uu-microservices URL does not match IRODS_UU_MSVC_VERSION")
-if f"_{env['IRODS_SUDO_MSVC_VERSION']}/" not in msvc["irods-sudo-microservices"]:
-    errors.append("ansible provider: irods-sudo-microservices URL does not match IRODS_SUDO_MSVC_VERSION")
+# The plugin catalog (plugins/): well-formed, and every entry built for the pinned iRODS release.
+# An iRODS upgrade therefore moves every plugin pin in the same change.
+sys.path.insert(0, os.path.join(here, "yoda-admin"))
+from yoda_admin import plugins  # noqa: E402
+
+cat = {}
+for f in sorted(glob.glob(os.path.join(here, "plugins", "*.yml"))):
+    e = yaml.safe_load(open(f))
+    e["_source"] = os.path.relpath(f, here)
+    cat[e["name"]] = e
+    if os.path.basename(f) != f"{e['name']}.yml":
+        errors.append(f"{e['_source']}: file name must be <name>.yml")
+errors += plugins.catalog_errors(cat)
+for name, e in cat.items():
+    if "irods_version" in e and e.get("available", True):
+        expect(f"plugins/{name}.yml irods_version", e["irods_version"], env["IRODS_VERSION"])
+    for kind, fl in (e.get("files") or {}).items():
+        if env["IRODS_VERSION"] not in fl["url"]:
+            errors.append(f"plugins/{name}.yml: the {kind} URL is not a build for iRODS {env['IRODS_VERSION']}")
+for name, var in (("irods-uu-microservices", "IRODS_UU_MSVC_VERSION"), ("irods-sudo-microservices", "IRODS_SUDO_MSVC_VERSION")):
+    expect(f"plugins/{name}.yml version", cat[name].get("version"), env[var])
+    for kind, fl in cat[name]["files"].items():
+        if env[var] not in fl["url"]:
+            errors.append(f"plugins/{name}.yml: the {kind} URL does not match {var}")
 expect("ansible galaxy.yml version", yaml.safe_load(open(os.path.join(here, "ansible/galaxy.yml")))["version"],
        env["YODA_VERSION"])
 for img in ("provider", "davrods"):

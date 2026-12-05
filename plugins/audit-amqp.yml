@@ -1,0 +1,33 @@
+# iRODS audit plugin: one AMQP 1.0 message per policy enforcement point (PEP).
+# https://github.com/irods/irods_rule_engine_plugin_audit_amqp (configuration: its README).
+name: audit-amqp
+description: Audit log, an AMQP 1.0 message per policy enforcement point
+kind: rule_engine
+# From the iRODS repository: irods-rule-engine-plugin-audit-amqp=5.0.1-0+5.0.2~noble,
+# irods-rule-engine-plugin-audit-amqp-5.0.1-0.el9+5.0.2. Bump with IRODS_VERSION (versions.env).
+package: irods-rule-engine-plugin-audit-amqp
+version: 5.0.1
+irods_version: 5.0.2
+shared_objects: [rule_engines/libirods_rule_engine_plugin-audit_amqp.so]
+defaults:
+  rule_engine:
+    instance_name: irods_rule_engine_plugin-audit_amqp-instance
+    plugin_name: irods_rule_engine_plugin-audit_amqp
+    # First, so it sees every PEP before another engine handles it. It always lets the
+    # next engine run (RULE_ENGINE_CONTINUE).
+    position: first
+    plugin_specific_configuration:
+      # <user>@<host>:<port>. The plugin authenticates with SASL ANONYMOUS: the broker maps that
+      # to a user of its own (RabbitMQ: anonymous_login_user). Messages go to amqp_topic.
+      amqp_location: ANONYMOUS@localhost:5672
+      amqp_topic: audit_messages
+      # Upstream's default is pep_.+ (every PEP, resource PEPs too). API PEPs are what an audit
+      # trail needs; every match opens a connection to the broker, so keep this narrow.
+      pep_regex_to_match: "pep_api_.*"
+# The quickstart (./yoda plugin add audit-amqp) uses these settings and starts a broker
+# (quickstart/plugins/audit-amqp.compose.yml).
+quickstart:
+  config:
+    rule_engine:
+      plugin_specific_configuration:
+        amqp_location: ANONYMOUS@broker:5672

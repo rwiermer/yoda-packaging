@@ -16,6 +16,7 @@
 # ./yoda compose <args>                         docker compose with this stack's files (dev mode too)
 # ./yoda dev up|sync|test|debugpy|off           run local source trees in the stack (docs/development.md)
 # ./yoda theme new|use|check|css                develop and test a portal theme (docs/portal-themes.md)
+# ./yoda plugin list|add|remove                 iRODS plugins, e.g. the audit plugin (docs/plugins.md)
 set -euo pipefail
 cd "$(dirname "$0")"
 self="$PWD/$(basename "$0")"
@@ -29,6 +30,27 @@ if [ -f config/ports.env ]; then set -a; . config/ports.env; set +a; fi
 if [ -f config/images.env ]; then set -a; . config/images.env; set +a; fi
 VERSION="${YODA_VERSION:-2.1.4}"
 IMG="${YODA_REGISTRY:-}yoda-provider:$VERSION"
+# iRODS plugins (./yoda plugin add, docs/plugins.md): the provider runs a site image, $IMG plus the
+# plugin packages, tagged by a hash of what goes into it, so ./yoda up rebuilds it exactly when
+# the plugins or the version change. A plugin may bring services of its own (plugins/<name>.compose.yml).
+plugin_names() { [ -f config/plugins/enabled ] && grep -vE '^(#|$)' config/plugins/enabled || true; }
+site_image() {
+  [ -f config/plugins/Dockerfile ] || return 0
+  [ -n "$(plugin_names)" ] || compgen -G "config/plugins/*.deb" >/dev/null || return 0
+  local h
+  h="$( { echo "$IMG"; cat config/plugins/Dockerfile; plugin_names
+          for f in config/plugins/*.deb config/plugins/*.yml; do if [ -e "$f" ]; then sha256sum "$f"; fi; done; } \
+        | sha256sum | cut -c1-12)"
+  echo "yoda-provider-site:$VERSION-$h"
+}
+YODA_PROVIDER_IMAGE="$(site_image)"; export YODA_PROVIDER_IMAGE="${YODA_PROVIDER_IMAGE:-$IMG}"
+if [ -n "$(plugin_names)" ]; then
+  cf="${COMPOSE_FILE:-compose.yml}"
+  for n in $(plugin_names); do
+    case ":$cf:" in *":plugins/$n.compose.yml:"*) ;; *) if [ -f "plugins/$n.compose.yml" ]; then cf="$cf:plugins/$n.compose.yml"; fi ;; esac
+  done
+  export COMPOSE_FILE="$cf"
+fi
 cmd="${1:-help}"; shift || true
 
 need_config() { [ -e config/yoda.yml ] || { echo "no config/ yet: run ./yoda init first"; exit 1; }; }
@@ -137,7 +159,7 @@ init)
   fi
   sfx() { [ "$1" = 443 ] || printf ':%s' "$1"; }
   if [ -e config/yoda.yml ]; then echo "config/ exists; not overwriting"; exit 1; fi
-  mkdir -p config/yoda.d config/secrets config/tls config/themes
+  mkdir -p config/yoda.d config/secrets config/tls config/themes config/plugins
   sed -e "s/@DOMAIN@/$DOMAIN/g" -e "s/@PORTAL_PORT@/$(sfx "$PORT")/" -e "s/@DAVRODS_PORT@/$(sfx "$DAV_PORT")/" \
     -e "s/@ANONYMOUS_PORT@/$(sfx "$ANON_PORT")/" -e "s/@PUBLIC_PORT@/$(sfx "$PUB_PORT")/" yoda.yml.example > config/yoda.yml
   printf '# Host port of iRODS; the portal and WebDAV ports are in urls: in yoda.yml.\nYODA_IRODS_PORT=%s\n' \
@@ -239,13 +261,21 @@ up)
   [ -e config/secrets/oidc_client_secret ] || install -m 0600 /dev/null config/secrets/oidc_client_secret
   [ -e config/secrets/public_inbox_host_key ] || install -m 0600 /dev/null config/secrets/public_inbox_host_key
   # Portal themes of this site, mounted at /etc/yoda/themes (docs/portal-themes.md).
-  install -d -m 0755 config/themes
+  install -d -m 0755 config/themes config/plugins
+  # The provider image with this site's iRODS plugins, built once for each set of plugins.
+  if [ "$YODA_PROVIDER_IMAGE" != "$IMG" ] && ! docker image inspect "$YODA_PROVIDER_IMAGE" >/dev/null 2>&1; then
+    echo "Building $YODA_PROVIDER_IMAGE: $IMG with the plugins in config/plugins: $(plugin_names | xargs)"
+    secret=(); [ -z "${BUILD_CA_BUNDLE:-}" ] || secret=(--secret "id=extra_ca,src=$BUILD_CA_BUNDLE")
+    DOCKER_BUILDKIT=1 docker build -q ${secret[@]+"${secret[@]}"} --build-arg BASE="$IMG" -t "$YODA_PROVIDER_IMAGE" config/plugins >/dev/null \
+      || { echo "building the provider image with the plugins failed (config/plugins/)"; exit 1; }
+  fi
   if [ ${#wait[@]} -gt 0 ]; then echo "Starting Yoda. The first start bootstraps the zone and takes a minute or two."; fi
   # Each container renders its configuration from yoda.yml at start, and Compose does not see a
   # change in a mounted file: restart them when yoda.yml or yoda.d/ changed since the last up.
   sum="$( { cat config/yoda.yml; cat config/yoda.d/*.yml 2>/dev/null || true; } | cksum)"
   running="$(docker compose ps -q provider 2>/dev/null)"
-  docker compose ${prof[@]+"${prof[@]}"} up -d ${wait[@]+"${wait[@]}"} ${args[@]+"${args[@]}"}
+  # --remove-orphans: a removed plugin's services (./yoda plugin remove) stop too.
+  docker compose ${prof[@]+"${prof[@]}"} up -d --remove-orphans ${wait[@]+"${wait[@]}"} ${args[@]+"${args[@]}"}
   if [ -n "$running" ] && [ "$(cat config/.applied 2>/dev/null)" != "$sum" ]; then
     echo "config/yoda.yml changed: restarting the services that render it"
     svc=(provider jobs portal davrods); publication_on && svc+=(public public-harvest public-inbox)
@@ -276,6 +306,86 @@ down)  docker compose --profile oidc --profile publication --profile datacite-mo
 logs)  docker compose logs -f "$@" ;;
 admin) docker compose exec -u irods provider yoda-admin "$@" ;;
 compose) docker compose "$@" ;;
+plugin)
+  # iRODS plugins: catalog entries (./yoda plugin list), or packages of your own (.deb, with a
+  # catalog entry .yml that describes them). The plugin packages go into a site image built on
+  # top of the Yoda image; their configuration into config/yoda.d/40-plugin-<name>.yml.
+  need_config
+  sub="${1:-list}"; shift || true
+  install -d -m 0755 config/plugins
+  # yoda-admin of the Yoda image, with this site's configuration (read-write: secrets, drop-ins).
+  in_image() { docker run --rm -i --entrypoint "$1" -v "$PWD/config:/etc/yoda" "$IMG" "${@:2}"; }
+  okname() { [[ "${1:-}" =~ ^[A-Za-z0-9_.-]+$ ]] || { echo "a plugin name is letters, digits, ., - and _ only"; exit 2; }; }
+  dockerfile() {
+    [ -f config/plugins/Dockerfile ] && return 0
+    cat > config/plugins/Dockerfile <<'DOCKERFILE'
+# Written by ./yoda plugin add: the Yoda provider image plus this site's iRODS plugins. ./yoda up
+# builds it (BASE: the provider image of config/images.env). Packages: the catalog entries listed in
+# `enabled` (yoda-admin plugins install), and every .deb in this directory.
+ARG BASE
+FROM ${BASE}
+COPY . /tmp/plugins/
+RUN --mount=type=secret,id=extra_ca,required=false \
+    if [ -s /run/secrets/extra_ca ]; then \
+      cat /etc/ssl/certs/ca-certificates.crt /run/secrets/extra_ca > /tmp/ca-all.crt; export SSL_CERT_FILE=/tmp/ca-all.crt; \
+      echo 'Acquire::https::CAInfo "/tmp/ca-all.crt";' > /etc/apt/apt.conf.d/99-build-ca; fi; \
+    mkdir -p /etc/yoda/plugins && cp /tmp/plugins/*.yml /etc/yoda/plugins/ 2>/dev/null; \
+    yoda-admin plugins install --files /tmp/plugins $(grep -vE '^(#|$)' /tmp/plugins/enabled 2>/dev/null) && \
+    rm -rf /tmp/plugins /var/lib/apt/lists/* /etc/apt/apt.conf.d/99-build-ca /tmp/ca-all.crt /tmp/yoda-plugins-*
+DOCKERFILE
+  }
+  case "$sub" in
+  list) in_image yoda-admin plugins list ;;
+  add)
+    what="${1:?usage: ./yoda plugin add NAME | FILE.yml | FILE.deb}"
+    case "$what" in
+    *.deb)
+      [ -f "$what" ] || { echo "no file $what"; exit 1; }
+      dockerfile; cp "$what" config/plugins/
+      echo "config/plugins/$(basename "$what"): installed into the provider image on ./yoda up."
+      echo "Describe the plugin it brings with a catalog entry: ./yoda plugin add <entry>.yml (docs/plugins.md)."
+      exit 0 ;;
+    *.yml)
+      [ -f "$what" ] || { echo "no file $what"; exit 1; }
+      name="$(sed -n 's/^name: *//p' "$what" | head -1 | tr -d "\"'")"; okname "$name"
+      cp "$what" "config/plugins/$name.yml" ;;
+    *) okname "$what"; name="$what" ;;
+    esac
+    in_image yoda-admin plugins show "$name" > /dev/null || exit 1
+    # The plugin's settings for this stack (the catalog entry's quickstart.config), then its secrets.
+    in_image python3 - "$name" <<'PY' || exit 1
+import json, subprocess, sys, yaml
+name = sys.argv[1]
+entry = json.loads(subprocess.run(["yoda-admin", "plugins", "show", name], check=True, capture_output=True, text=True).stdout)
+conf = (entry.get("quickstart") or {}).get("config") or {}
+path = f"/etc/yoda/yoda.d/40-plugin-{name}.yml"
+with open(path, "w") as fh:
+    fh.write(f"# Written by ./yoda plugin add {name}. Settings: docs/plugins.md; defaults: yoda-admin plugins show {name}\n")
+    yaml.safe_dump({"irods": {"plugins": {name: conf}}}, fh, sort_keys=False)
+# Secrets the plugin generates itself (others: yoda-admin secrets set, or a file in config/secrets).
+import os, secrets as rnd, string
+for s, spec in (entry.get("secrets") or {}).items():
+    f = f"/etc/yoda/secrets/{s}"
+    if spec.get("generated") and not os.path.exists(f):
+        fd = os.open(f, os.O_WRONLY | os.O_CREAT, 0o600)
+        os.write(fd, ("".join(rnd.choice(string.ascii_letters + string.digits) for _ in range(32)) + "\n").encode())
+        os.close(fd)
+        print(f"secret {s}: generated in config/secrets/{s}")
+PY
+    in_image yoda-admin config validate >/dev/null || { rm -f "config/yoda.d/40-plugin-$name.yml"; exit 1; }
+    dockerfile
+    { plugin_names | grep -vx "$name"; echo "$name"; } > config/plugins/enabled.new && mv config/plugins/enabled.new config/plugins/enabled
+    echo "plugin $name added: config/yoda.d/40-plugin-$name.yml. ./yoda up builds the provider image with it and restarts."
+    [ -f "plugins/$name.compose.yml" ] && echo "It brings services of its own: plugins/$name.compose.yml"
+    exit 0 ;;
+  remove)
+    name="${1:?usage: ./yoda plugin remove NAME}"; okname "$name"
+    plugin_names | grep -qx "$name" || { echo "plugin $name is not added"; exit 1; }
+    rm -f "config/yoda.d/40-plugin-$name.yml"
+    plugin_names | grep -vx "$name" > config/plugins/enabled.new || true; mv config/plugins/enabled.new config/plugins/enabled
+    echo "plugin $name removed. ./yoda up rebuilds the provider image without it and stops its services." ;;
+  *) echo "usage: ./yoda plugin list | add NAME|FILE.yml|FILE.deb | remove NAME"; exit 2 ;;
+  esac ;;
 dev)
   # Mount the Yoda ruleset, portal and this repository's yoda-admin and provider scripts over
   # the packaged code, so an edit is live without building packages or images.

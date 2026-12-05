@@ -18,6 +18,12 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+      - name: iRODS plugin builds for the pinned iRODS release (job summary)
+        run: |
+          pip install -q pyyaml
+          { echo '### Plugin catalog: builds in the iRODS repository'; echo '```'
+            build/plugin-builds.py || echo "a catalog plugin has no build for the pinned iRODS release"
+            echo '```'; } | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Compare pinned and newest upstream release
         id: cmp
         run: |
@@ -47,7 +53,7 @@ jobs:
           git push -q origin "$branch"
           body="Upstream Yoda $TAG is out. This pins it in versions.env; CI builds and tests the packages, images and quickstart against it.
 
-          Before merging: check the upstream release notes for new iRODS or plugin versions (versions.env), new ruleset options, and zone changes that need a migration in yoda-admin. After merging, tag v${TAG#v}-1 to release."
+          Before merging: check the upstream release notes for new iRODS or plugin versions (versions.env; for a new iRODS release, build/plugin-builds.py <version> --pin moves the plugin catalog along), new ruleset options, and zone changes that need a migration in yoda-admin. After merging, tag v${TAG#v}-1 to release."
           if ! gh pr create --base main --head "$branch" --title "Pin upstream Yoda $TAG" --body "$body"; then
             gh issue create --title "Upstream Yoda $TAG is out" \
               --body "Branch $branch pins it, but this workflow may not open pull requests (Settings > Actions > General). Open one from that branch.

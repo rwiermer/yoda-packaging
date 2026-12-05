@@ -1,0 +1,24 @@
+# ./yoda plugin add audit-amqp: a RabbitMQ broker for the iRODS audit plugin (AMQP 1.0 is native in
+# RabbitMQ 4). Reference only, like Caddy and Anubis: in production, point amqp_location at your
+# own broker (irods.plugins.audit-amqp in yoda.yml). Not published on the host; read the queue with
+#   ./yoda compose exec broker rabbitmqctl list_queues name messages
+services:
+  broker:
+    image: rabbitmq:4.4.1-alpine@sha256:c71e1fed771e837b535e8dc6f54f09b6048190b71e85003d02afc07e6542f0df
+    hostname: broker
+    volumes:
+      - ./plugins/audit-amqp/rabbitmq.conf:/etc/rabbitmq/conf.d/90-yoda-audit.conf:ro
+      - broker:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "check_port_connectivity"]
+      interval: 5s
+      timeout: 10s
+      retries: 30
+      start_period: 10s
+    restart: unless-stopped
+
+  provider:
+    depends_on:
+      broker: {condition: service_healthy}
+
+volumes: {broker: {}}

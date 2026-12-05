@@ -40,6 +40,29 @@ KNOWN = {
 }
 
 
+def known() -> dict:
+    """KNOWN plus the secrets plugin catalog entries declare (plugins.py)."""
+    out = dict(KNOWN)
+    try:
+        from . import plugins
+        for name, spec in plugins.catalog_secrets().items():
+            out.setdefault(name, spec)
+    except Exception:  # noqa: BLE001  a broken catalog must not lock the secrets out
+        pass
+    return out
+
+
+def _wanted_generated() -> set:
+    """Generated secrets of plugins that are enabled in yoda.yml (others are made when enabled)."""
+    try:
+        from . import config as cfgmod, plugins
+        full = cfgmod.with_defaults(cfgmod.load(paths.ETC))
+        cat = plugins.catalog()
+        return {s for p in plugins.enabled(full, cat) for s in ((p["catalog"] or {}).get("secrets") or {})}
+    except Exception:  # noqa: BLE001  an invalid yoda.yml is reported by `config validate`
+        return set()
+
+
 ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
 
 
@@ -71,7 +94,7 @@ def read(name: str) -> Optional[str]:
 def problems() -> List[str]:
     """Secret files readable by group or others (Docker secrets are exempt: they are tmpfs mounts)."""
     out = []
-    for name in KNOWN:
+    for name in known():
         f = path_of(name)
         if f and not f.startswith("/run/secrets/"):
             mode = stat.S_IMODE(os.stat(f).st_mode)
@@ -121,7 +144,7 @@ def permissions(directory: Optional[str] = None, check: bool = False) -> List[st
         fixed.append(directory)
         if not check:
             os.chmod(directory, DIR_MODE)
-    for name in KNOWN:
+    for name in known():
         f = os.path.join(directory, name)
         if not os.path.isfile(f):
             continue
@@ -137,8 +160,8 @@ def permissions(directory: Optional[str] = None, check: bool = False) -> List[st
 
 def set_value(name: str, value: str, directory: Optional[str] = None, check: bool = False) -> bool:
     """Write one secret (atomically, with its permissions). Returns True if it changed."""
-    if name not in KNOWN:
-        raise ValueError(f"unknown secret {name} (known: {', '.join(KNOWN)})")
+    if name not in known():
+        raise ValueError(f"unknown secret {name} (known: {', '.join(known())})")
     directory = directory or paths.SECRETS
     value = value.strip()
     f = os.path.join(directory, name)
@@ -169,8 +192,9 @@ def init(directory: Optional[str] = None, force: bool = False, check: bool = Fal
     if not check:
         os.makedirs(directory, mode=DIR_MODE, exist_ok=True)
     created = []
-    for name, (_desc, generated) in KNOWN.items():
-        if not generated:
+    plugin_secrets = _wanted_generated()
+    for name, (_desc, generated) in known().items():
+        if not generated or (name not in KNOWN and name not in plugin_secrets):
             continue
         f = os.path.join(directory, name)
         if os.path.exists(f) and not force:

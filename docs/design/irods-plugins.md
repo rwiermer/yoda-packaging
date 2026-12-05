@@ -1,6 +1,28 @@
 # Plan: custom iRODS plugins (audit AMQP and others)
 
-Status: plan accepted (section 10), nothing implemented yet. Covers how a site adds an iRODS plugin that Yoda does not
+Status: implemented (phases 1 to 5; phase 6 waits for a site that needs it). How to use it:
+[../plugins.md](../plugins.md).
+
+**Where the implementation differs from this plan.**
+
+- `irods.plugins` is a mapping of plugin name to settings, not a list beside a separate
+  `rule_engines` list. Drop-ins then merge per plugin: one file enables the audit plugin, another
+  sets its broker. The settings of a plugin are `rule_engine`, `rule_engine_namespaces`,
+  `plugin_configuration`, `version` and `enabled`.
+- There are no apt holds or dnf version locks. Every Ansible run installs the pinned builds in the
+  same transaction as `irods-server`, which is how `irods-server` itself is pinned today.
+- The audit plugin needs no `audit_` namespace: it matches `pep_...` names itself and always lets
+  the next engine run. The catalog narrows its default to `pep_api_.*`, because every match opens
+  a broker connection.
+- The quickstart broker signs the plugin in with SASL ANONYMOUS (RabbitMQ's
+  `anonymous_login_user`), so it needs no secret. The plugin cannot send PLAIN credentials over an
+  unencrypted connection. There is no `audit-log` consumer service:
+  `rabbitmqctl list_queues` shows the messages.
+- The setup input (`provider-config.py`) keeps only the engines `setup_irods.py` needs.
+  `yoda-ruleset-enable` then writes the full set through yoda-admin, on VMs and in containers.
+- The Ansible role takes the plugin list from `yoda.yml` through
+  `yoda-admin plugins packages --enabled`, so there is no `yoda_irods_plugins` variable and no
+  copy of the catalog in the collection. Covers how a site adds an iRODS plugin that Yoda does not
 ship (the audit AMQP rule engine plugin is the worked example) in the quickstart and on Ansible
 hosts, and how it is built, configured, tested and upgraded.
 

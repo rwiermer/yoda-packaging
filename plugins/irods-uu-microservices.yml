@@ -1,0 +1,15 @@
+# Yoda's own microservices: installed on every provider (always: true), not configured.
+name: irods-uu-microservices
+description: Utrecht University microservices (Yoda ruleset)
+kind: microservice
+version: 1.3.1
+irods_version: 5.0.2
+always: true
+# Release assets of github.com/UtrechtUniversity/irods-uu-microservices (unsigned; the checksum is verified).
+files:
+  deb:
+    url: https://github.com/UtrechtUniversity/irods-uu-microservices/releases/download/v1.3.1/irods-uu-microservices-5.0.2-1.3.1-0.deb
+    sha256: a9048d6f4bea8c6815ae0b9e74c1196427dcbafa7c222caf3f7ff2a02f1afeee
+  rpm:
+    url: https://github.com/UtrechtUniversity/irods-uu-microservices/releases/download/v1.3.1/irods-uu-microservices-5.0.2_1.3.1-0.rpm
+    sha256: c6a1466ec9235f4dece79e366f7625b3561595365070f05d92276781e116d22e

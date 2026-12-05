@@ -281,9 +281,8 @@ IRODS_TLS_FILES = ("provider.crt", "provider.key", "dhparams.pem")
 
 def irods_files(full: Dict[str, Any], dry_run: bool = False) -> List[str]:
     """What the iRODS server takes from yoda.yml and the secrets after its first setup:
-    the TLS files (copied from /etc/yoda/tls, owned by the service account) and the catalog
-    connection in server_config.json (the database section and icat_db_password). Everything
-    else in server_config.json is iRODS's own, written once by setup_irods.py."""
+    the TLS files (copied from /etc/yoda/tls, owned by the service account) and its part of
+    server_config.json (irods_server_config)."""
     try:
         acct = pwd.getpwnam(full["zone"]["service_account"])
     except KeyError:
@@ -306,23 +305,40 @@ def irods_files(full: Dict[str, Any], dry_run: bool = False) -> List[str]:
             with open(os.path.join(src, f), "rb") as fh:
                 if _put(target, fh.read(), 0o600, uid, gid, dry_run):
                     changed.append(target)
+    changed += irods_server_config(full, dry_run=dry_run)
+    return changed
+
+
+def irods_server_config(full: Dict[str, Any], dry_run: bool = False) -> List[str]:
+    """The parts of /etc/irods/server_config.json that come from yoda.yml: the catalog connection
+    (database section and icat_db_password), and the rule engines, rule engine namespaces and
+    plugin configuration (Yoda's own engines plus irods.plugins, see plugins.py). Everything else
+    is iRODS's own, written once by setup_irods.py. Also called by yoda-ruleset-enable."""
+    from . import plugins
     cfg = paths.p("/etc/irods/server_config.json")
+    if not os.path.isfile(cfg):
+        return []
+    with open(cfg) as fh:
+        sc = json.load(fh)
+    db = sc.get("plugin_configuration", {}).get("database")
+    if not isinstance(db, dict) or "technology" not in db:
+        raise ValueError(f"{cfg}: no iRODS 5 catalog settings (plugin_configuration.database)")
+    dirty = False
     pw = secrets.read("icat_db_password")
-    if os.path.isfile(cfg) and pw:
-        with open(cfg) as fh:
-            sc = json.load(fh)
-        db = sc.get("plugin_configuration", {}).get("database")
-        if not isinstance(db, dict) or "technology" not in db:
-            raise ValueError(f"{cfg}: no iRODS 5 catalog settings (plugin_configuration.database)")
+    if pw:
         d = full["database"]
         want = {"host": d["host"], "port": d["port"], "name": d["name"], "username": d["user"], "password": pw}
         if any(db.get(k) != v for k, v in want.items()):
             db.update(want)
-            st = os.stat(cfg)
-            if _put(cfg, (json.dumps(sc, indent=4) + "\n").encode(), stat.S_IMODE(st.st_mode),
-                    st.st_uid, st.st_gid, dry_run):
-                changed.append(cfg)
-    return changed
+            dirty = True
+    if plugins.apply(sc, full):
+        dirty = True
+    if dirty:
+        st = os.stat(cfg)
+        if _put(cfg, (json.dumps(sc, indent=4) + "\n").encode(), stat.S_IMODE(st.st_mode),
+                st.st_uid, st.st_gid, dry_run):
+            return [cfg]
+    return []
 
 
 SSH_DROPIN = "/etc/ssh/ssh_config.d/50-yoda-publication.conf"

@@ -10,7 +10,7 @@ from typing import Any, Dict, List
 
 import yaml
 
-from . import __version__, check, davrods, jobs, paths, portal, public, render, secrets, zone
+from . import __version__, check, davrods, jobs, paths, plugins, portal, public, render, secrets, zone
 from . import config as cfgmod
 
 
@@ -193,6 +193,86 @@ def import_ansible(path: str) -> int:
     return 0
 
 
+def import_server_config(path: str) -> int:
+    """Once, when moving a host to this release: the plugin settings a server_config.json has
+    beyond Yoda's own, as a drop-in. From then on yoda-admin writes that part of the file."""
+    with open(path) as fh:
+        sc = json.load(fh)
+    found = plugins.foreign(sc)
+    if not found:
+        print(f"# {path}: no plugin settings beyond Yoda's own")
+        return 0
+    print(f"# From {path}. Review, then save as /etc/yoda/yoda.d/50-plugins.yml (or yoda_config_dropins).")
+    print("# Replace passwords and keys by {secret: <name>} and set them with yoda-admin secrets set <name>.")
+    print(yaml.safe_dump({"irods": {"plugins": found}}, sort_keys=False), end="")
+    return 0
+
+
+def _config_or_none() -> Any:
+    try:
+        raw = cfgmod.load(paths.ETC)
+        if cfgmod.validate(raw, paths.RULESET_ROOT):
+            return None
+        return cfgmod.with_defaults(raw)
+    except (OSError, yaml.YAMLError, cfgmod.ConfigError):
+        return None
+
+
+def plugins_cmd(a) -> int:
+    try:
+        if a.action == "list":
+            full = _config_or_none() or {}
+            rows = plugins.describe(full)
+            if a.json:
+                print(json.dumps(rows, indent=2))
+                return 0
+            for r in rows:
+                state = "always" if r["always"] else ("on" if r["enabled"] else "-")
+                ver = f"{r['version']} (iRODS {r['irods_version']})" if r["irods_version"] else (r["version"] or "")
+                print(f"{r['name']:28} {state:7} {r['kind'] or '':13} {ver:24} {r['description']}")
+            return 0
+        if a.action == "show":
+            print(json.dumps(plugins.show(a.name), indent=2))
+            return 0
+        if a.action == "verify":
+            full = cfgmod.with_defaults(_load(a))
+            missing = plugins.missing_objects(full)
+            for m in missing:
+                print(f"missing: {m}", file=sys.stderr)
+            names = [p["name"] for p in plugins.enabled(full)]
+            if not missing:
+                print(f"plugins installed: {', '.join(names) or 'none enabled'}")
+            return 1 if missing else 0
+        # packages, install
+        cat = plugins.catalog()
+        full = cfgmod.with_defaults(_load(a)) if a.enabled else _config_or_none()
+        # Versions yoda.yml pins for a plugin (irods.plugins.<name>.version) apply to NAMES too.
+        versions = {p["name"]: p["version"] for p in plugins.enabled(full or {}, cat)
+                    if p["catalog"] is not None and p["version"] != p["catalog"].get("version")}
+        names = plugins.wanted_names(full if a.enabled else None, cat)
+        names += [n for n in a.names if n not in names]
+        dist = a.dist or plugins.detect_dist()
+        if a.action == "packages":
+            pk = plugins.packages(names, dist, a.irods_version, versions, cat)
+            if a.json:
+                print(json.dumps(pk))
+            else:
+                for spec in pk["repo"]:
+                    print(spec)
+                for f in pk["files"]:
+                    print(f"{f['url']} sha256:{f['sha256']}")
+            return 0
+        files = []
+        if a.files:
+            ext = ".deb" if plugins.is_deb(dist) else ".rpm"
+            files = sorted(os.path.join(a.files, f) for f in os.listdir(a.files) if f.endswith(ext))
+        plugins.install(names, dist, files, versions, dry_run=a.dry_run)
+        return 0
+    except plugins.PluginError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 2
+
+
 def main(argv: List[str] = None) -> int:
     ap = argparse.ArgumentParser(prog="yoda-admin", description="Configure, bootstrap, upgrade and check Yoda.")
     ap.add_argument("--version", action="version", version=f"yoda-admin {__version__} (release {release_version()})")
@@ -209,6 +289,29 @@ def main(argv: List[str] = None) -> int:
     cs.add_parser("show", help="effective configuration with defaults (no secrets)")
     ia = cs.add_parser("import-ansible", help="convert an Ansible group_vars file to yoda.yml")
     ia.add_argument("file")
+    isc = cs.add_parser("import-server-config",
+                        help="print the plugins a hand-edited server_config.json has as a yoda.yml drop-in")
+    isc.add_argument("file", nargs="?", default="/etc/irods/server_config.json")
+
+    pl = sub.add_parser("plugins", help="iRODS plugins: catalog, packages, installation")
+    pls = pl.add_subparsers(dest="action", required=True)
+    pll = pls.add_parser("list", help="the plugin catalog and what is enabled in yoda.yml")
+    pll.add_argument("--json", action="store_true")
+    pls.add_parser("show", help="one catalog entry as JSON").add_argument("name")
+    plp = pls.add_parser("packages", help="the packages to install: Yoda's own microservices, NAMES, "
+                         "and with --enabled the plugins yoda.yml enables")
+    plp.add_argument("names", nargs="*")
+    plp.add_argument("--enabled", action="store_true", help="add the plugins enabled in yoda.yml")
+    plp.add_argument("--dist", help="noble, el9 ... (default: this host)")
+    plp.add_argument("--irods-version", help="the iRODS release the packages must be built for")
+    plp.add_argument("--json", action="store_true")
+    pli = pls.add_parser("install", help="install them with apt or dnf (images; Ansible uses `packages`)")
+    pli.add_argument("names", nargs="*")
+    pli.add_argument("--enabled", action="store_true", help="add the plugins enabled in yoda.yml")
+    pli.add_argument("--dist")
+    pli.add_argument("--files", metavar="DIR", help="also install the .deb or .rpm files in DIR")
+    pli.add_argument("--dry-run", action="store_true")
+    pls.add_parser("verify", help="fail when an enabled plugin's shared object is not installed")
 
     s = sub.add_parser("secrets", help="manage secret files")
     ss = s.add_subparsers(dest="action", required=True)
@@ -216,7 +319,7 @@ def main(argv: List[str] = None) -> int:
     si.add_argument("--dir")
     si.add_argument("--check", action="store_true", help="change nothing; report what would change")
     sset = ss.add_parser("set", help="write one secret from standard input (never as an argument)")
-    sset.add_argument("name", choices=list(secrets.KNOWN))
+    sset.add_argument("name", choices=list(secrets.known()))
     sset.add_argument("--check", action="store_true", help="change nothing; report whether it differs")
     ss.add_parser("list")
 
@@ -273,6 +376,8 @@ def main(argv: List[str] = None) -> int:
     if a.cmd == "config":
         if a.action == "import-ansible":
             return import_ansible(a.file)
+        if a.action == "import-server-config":
+            return import_server_config(a.file)
         raw = _load(a)
         if a.action == "validate":
             print(f"configuration valid ({len(cfgmod.config_files(paths.ETC))} file(s))")
@@ -281,10 +386,17 @@ def main(argv: List[str] = None) -> int:
             print(yaml.safe_dump(cfgmod.with_defaults(raw), sort_keys=False), end="")
             return 0
         comps = a.component or installed_components()
-        changed = render.render_all(raw, comps, release_version(), dry_run=a.check)
+        try:
+            changed = render.render_all(raw, comps, release_version(), dry_run=a.check)
+        except plugins.PluginError as e:
+            print(f"error: {e}", file=sys.stderr)
+            return 2
         verb = "checked" if a.check else "rendered"
         print(f"{verb} {', '.join(comps) or 'nothing'}; changed: {', '.join(changed) or 'none'}")
         return 0
+
+    if a.cmd == "plugins":
+        return plugins_cmd(a)
 
     if a.cmd == "secrets":
         # Output ends in "changed: <what>|none", like `config render`.
@@ -299,7 +411,7 @@ def main(argv: List[str] = None) -> int:
             changed = secrets.set_value(a.name, sys.stdin.read(), check=a.check)
             print("changed: " + (a.name if changed else "none"))
         else:
-            for name, (desc, _g) in secrets.KNOWN.items():
+            for name, (desc, _g) in secrets.known().items():
                 where = secrets.path_of(name)
                 print(f"{name:26} {'set' if where else '-':4} {desc}")
         return 0

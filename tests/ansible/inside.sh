@@ -159,14 +159,64 @@ run > /tmp/run6.log 2>&1 || { tail -40 /tmp/run6.log; fail "run without the drop
 [ -e /etc/yoda/yoda.d/20-site.yml ] || fail "a current drop-in was removed"
 pass "catalog password rotated (role, server, zone healthy); obsolete drop-in removed"
 
+echo "== day to day: enable an iRODS plugin (audit), drift in its configuration, then disable it"
+# No broker on this host: the plugin's test mode also writes every message to a file, and a
+# message it cannot send is logged, not an error for the client.
+python3 - <<'PY'
+import json
+x = json.load(open("/tmp/extra.json"))
+x["yoda_config_dropins"]["50-audit"] = {"irods": {"plugins": {"audit-amqp": {"rule_engine": {
+    "plugin_specific_configuration": {"test_mode": "true", "log_path_prefix": "/var/lib/irods/log/audit"}}}}}}
+json.dump(x, open("/tmp/extra3.json", "w"))
+PY
+AUDIT=irods_rule_engine_plugin-audit_amqp
+engines() { python3 -c 'import json
+print(" ".join(e["plugin_name"] for e in json.load(open("/etc/irods/server_config.json"))["plugin_configuration"]["rule_engines"]))'; }
+run -e @/tmp/extra3.json > /tmp/run7.log 2>&1 || { tail -40 /tmp/run7.log; fail "run enabling the audit plugin"; }
+ls /usr/lib*/irods/plugins/rule_engines/lib$AUDIT.so >/dev/null 2>&1 \
+  || { grep -A3 -E "TASK \[.*(plugin|iRODS server)" /tmp/run7.log | head -40; fail "audit plugin package not installed"; }
+[ "$(engines | awk '{print $1}')" = "$AUDIT" ] || fail "audit plugin not the first rule engine: $(engines)"
+grep -q "RUNNING HANDLER \[.*restart" /tmp/run7.log || fail "iRODS not restarted for the plugin"
+code="$(curl -s -u "rods:$pw" -T /tmp/up.bin -o /dev/null -w '%{http_code}' http://127.0.0.1:8081/rods/vm-audit.bin)"
+[ "$code" = 201 ] || [ "$code" = 204 ] || fail "WebDAV upload with the audit plugin (HTTP $code)"
+for i in $(seq 1 15); do grep -rqsE "pep_api_data_obj_(put|open|create)" /var/lib/irods/log/audit && break; sleep 1; done
+grep -rqsE "pep_api_data_obj_(put|open|create)" /var/lib/irods/log/audit || { journalctl -u irods -n 30 --no-pager; fail "no audit message for the upload"; }
+su irods -s /bin/bash -c "yoda-admin check --zone" > /tmp/check.log 2>&1 || { cat /tmp/check.log; fail "zone unhealthy with the plugin"; }
+run -e @/tmp/extra3.json --check > /tmp/check7.log 2>&1 && [ "$(changed /tmp/check7.log)" = 0 ] \
+  || { grep -B3 -A8 '^changed:' /tmp/check7.log | head -40; fail "drift right after enabling the plugin"; }
+pass "audit plugin installed, first rule engine, messages for an upload; check mode clean"
+# A hand edit of the rule engines is drift, and a run puts it back.
+python3 - <<'PY'
+import json
+p = "/etc/irods/server_config.json"; sc = json.load(open(p))
+sc["plugin_configuration"]["rule_engines"] = sc["plugin_configuration"]["rule_engines"][1:]
+json.dump(sc, open(p, "w"), indent=4)
+PY
+run -e @/tmp/extra3.json --check > /tmp/check8.log 2>&1 || { tail -30 /tmp/check8.log; fail "check mode with plugin drift"; }
+grep -A1 "TASK \[.*Generated files match the configuration" /tmp/check8.log | grep -q '^changed' || fail "check mode missed the removed rule engine"
+run -e @/tmp/extra3.json > /tmp/run8.log 2>&1 || { tail -40 /tmp/run8.log; fail "repair run (plugin)"; }
+[ "$(engines | awk '{print $1}')" = "$AUDIT" ] || fail "the run did not put the audit engine back: $(engines)"
+pass "a hand-removed rule engine is reported by check mode and put back by a run"
+run > /tmp/run9.log 2>&1 || { tail -40 /tmp/run9.log; fail "run without the plugin"; }
+engines | grep -q "$AUDIT" && fail "audit engine still configured after disabling it: $(engines)"
+su irods -s /bin/bash -c "yoda-admin check --zone" > /tmp/check.log 2>&1 || { cat /tmp/check.log; fail "zone unhealthy after disabling the plugin"; }
+pass "disabling the plugin takes its engine out of server_config.json; zone healthy"
+
 if [ -d /srv/repo-next ]; then
   echo "== day to day: update to the next package release"
   before="$(yoda-admin --version)"
   ln -sfn /srv/repo-next /srv/repo
+  # apt's file: method treats an index file with the same modification time as the copy it has as
+  # unchanged. CI builds both repositories at once, so their InRelease files can share the second:
+  # forget the copies, as a published release (a new mtime) would make apt do.
+  rm -f /var/lib/apt/lists/_srv_repo_* 2>/dev/null || true
   # As if the index had aged past yoda_package_cache_valid_time since the last run.
   run --check -e yoda_package_cache_valid_time=0 > /tmp/check4.log 2>&1 || { tail -40 /tmp/check4.log; fail "check mode with an update available"; }
   grep -A1 "TASK \[.*Yoda updates within the channel" /tmp/check4.log | grep -q '^changed' \
-    || { grep -A4 "Yoda updates within" /tmp/check4.log; fail "check mode did not report the update"; }
+    || { grep -A4 -E "Yoda updates within|Package index is recent|Refresh the package index" /tmp/check4.log
+         (apt-cache policy yoda-admin || dnf -q list --showduplicates yoda-admin) 2>&1 | head -20
+         ls -l --time-style=full-iso /var/lib/apt/periodic/ /var/lib/apt/lists/ 2>/dev/null | head; date
+         fail "check mode did not report the update"; }
   [ "$(yoda-admin --version)" = "$before" ] || fail "check mode installed the update"
   pass "check mode reports the update and installs nothing"
   run -e yoda_package_cache_valid_time=0 > /tmp/run4.log 2>&1 || { tail -40 /tmp/run4.log; fail "update run"; }

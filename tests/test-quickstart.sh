@@ -1,23 +1,26 @@
 #!/bin/bash
 # End-to-end test of the quickstart: clean init, first start, zone bootstrap, idempotent
 # re-run, health checks, and a portal login plus ruleset API calls through the TLS edge.
-# Usage: tests/test-quickstart.sh [--oidc] [--datacite-test] [--keep]   (needs images from build/build-images.sh)
+# Usage: tests/test-quickstart.sh [--oidc] [--datacite-test] [--plugin NAME] [--keep]   (needs images from build/build-images.sh)
 #   --oidc: OIDC sign-in with the test IdP, PAM in iRODS, data access tokens for WebDAV
 #   --datacite-test: DOIs from DataCite's test system instead of the mock (DATACITE_USERNAME,
 #                    DATACITE_PREFIX, DATACITE_PASSWORD: a test account; the nightly CI job)
+#   --plugin audit-amqp: ./yoda plugin add, the site image, the broker, audit messages, a restart
+#     that keeps the plugin configured, and ./yoda plugin remove
 set -euo pipefail
 here="$(cd "$(dirname "$0")/.." && pwd)"
 qs="$here/quickstart"
 port="${YODA_HTTPS_PORT:-8443}"
-OIDC=; KEEP=; DCTEST=
-for a in "$@"; do case "$a" in --oidc) OIDC=1 ;; --keep) KEEP=1 ;; --datacite-test) DCTEST=1 ;; esac; done
+OIDC=; KEEP=; DCTEST=; PLUGIN=
+while [ $# -gt 0 ]; do case "$1" in --oidc) OIDC=1 ;; --keep) KEEP=1 ;; --datacite-test) DCTEST=1 ;;
+  --plugin) PLUGIN="${2:?--plugin NAME}"; shift ;; esac; shift; done
 # Without OIDC, every service gets a port of its own: WebDAV, anonymous WebDAV and iRODS.
 dport="$port"; aport="$port"; pport="$port"; iport=1247
 [ -n "$OIDC" ] || { dport=$((port + 1)); aport=$((port + 2)); pport=$((port + 3)); iport=11247; }
 cd "$qs"
 fail() { echo "FAIL: $*"; docker compose logs --tail 40 provider jobs portal davrods anubis-portal anubis-davrods edge \
-  public public-harvest public-inbox datacite-mock || true; exit 1; }
-docker compose --profile oidc --profile publication --profile datacite-mock down -v >/dev/null 2>&1 || true
+  public public-harvest public-inbox datacite-mock broker || true; exit 1; }
+docker compose --profile oidc --profile publication --profile datacite-mock down -v --remove-orphans >/dev/null 2>&1 || true
 rm -rf config
 ./yoda init ${OIDC:+--oidc} --https-port "$port" --davrods-port "$dport" --davrods-anonymous-port "$aport" \
   --public-port "$pport" --irods-port "$iport" ${DCTEST:+--datacite test} >/dev/null
@@ -29,6 +32,12 @@ grep -q '^  public_host_key: "ssh-ed25519 ' config/yoda.d/30-publication.yml \
   && grep -q '^  inbox_authorized_keys: \["ssh-ed25519 ' config/yoda.d/30-publication.yml || fail "publication keys not pinned"
 [ "$(stat -c '%a %u' config/secrets/flask_secret_key)" = "600 10001" ] || fail "flask_secret_key mode/owner"
 [ "$(stat -c '%a %u' config/secrets/anubis_key)" = "600 1000" ] || fail "anubis_key mode/owner"
+if [ -n "$PLUGIN" ]; then
+  ./yoda plugin add "$PLUGIN" || fail "./yoda plugin add $PLUGIN"
+  ./yoda plugin list | grep -E "^$PLUGIN +on " >/dev/null || fail "./yoda plugin list does not show $PLUGIN on: $(./yoda plugin list)"
+  # The plain docker compose calls below see the stack as ./yoda does.
+  export COMPOSE_FILE="compose.yml"; [ -f "plugins/$PLUGIN.compose.yml" ] && COMPOSE_FILE="$COMPOSE_FILE:plugins/$PLUGIN.compose.yml"
+fi
 ./yoda up >/tmp/yoda-up.log 2>&1 || { tail -5 /tmp/yoda-up.log; fail "./yoda up"; }
 echo "waiting for services to become healthy"
 for i in $(seq 1 90); do
@@ -41,6 +50,43 @@ done
 ./yoda admin zone upgrade | grep -q "changes: 0" || fail "zone upgrade not idempotent"
 ./yoda admin check --zone || fail "yoda-admin check"
 docker compose logs jobs > /tmp/jobs.log 2>&1; grep -q "jobs enabled" /tmp/jobs.log || fail "job scheduler did not start"
+if [ -n "$PLUGIN" ]; then
+  wait_healthy() {
+    for i in $(seq 1 90); do
+      [ "$(docker compose ps --format '{{.Service}} {{.Health}}' | awk '$1=="provider"{print $2}')" = healthy ] && return 0; sleep 5
+    done; fail "provider not healthy again"; }
+  engines() { docker compose exec -T provider python3 -c 'import json
+print(" ".join(e["plugin_name"] for e in json.load(open("/etc/irods/server_config.json"))["plugin_configuration"]["rule_engines"]))'; }
+  docker compose images provider | grep -q yoda-provider-site || fail "the provider does not run the site image: $(docker compose images provider)"
+  case "$PLUGIN" in
+  audit-amqp)
+    audit=irods_rule_engine_plugin-audit_amqp
+    queued() { docker compose exec -T broker rabbitmqctl -q list_queues name messages 2>/dev/null | awk '$1=="audit_messages"{print $2}'; }
+    put() { docker compose exec -T -u irods provider bash -c "echo $1 > /tmp/$1.txt && iput -f /tmp/$1.txt /tempZone/home/rods/$1.txt"; }
+    [ "$(engines | awk '{print $1}')" = "$audit" ] || fail "the audit plugin is not the first rule engine: $(engines)"
+    put audit1 || fail "iput with the audit plugin"
+    n=0; for i in $(seq 1 30); do n="$(queued)"; [ "${n:-0}" -gt 0 ] && break; sleep 2; done
+    [ "${n:-0}" -gt 0 ] || { docker compose logs --tail 30 provider broker; fail "no audit messages on the broker"; }
+    echo "PASS audit plugin: $n messages on audit_messages after an iput"
+    # A restart renders server_config.json again from yoda.yml: the plugin stays configured.
+    docker compose restart provider >/dev/null; wait_healthy
+    [ "$(engines | awk '{print $1}')" = "$audit" ] || fail "the audit plugin was lost on a restart: $(engines)"
+    put audit2 || fail "iput after the restart"
+    for i in $(seq 1 30); do m="$(queued)"; [ "${m:-0}" -gt "$n" ] && break; sleep 2; done
+    [ "${m:-0}" -gt "$n" ] || fail "no new audit messages after the restart ($n -> ${m:-0})"
+    echo "PASS audit plugin still configured and sending after a provider restart ($n -> $m messages)" ;;
+  esac
+  # From here on the stack has no plugin files (./yoda would keep a COMPOSE_FILE it is given).
+  export COMPOSE_FILE=compose.yml
+  ./yoda plugin remove "$PLUGIN" >/dev/null || fail "./yoda plugin remove"
+  ./yoda up >/tmp/yoda-up2.log 2>&1 || { tail -5 /tmp/yoda-up2.log; fail "./yoda up after removing the plugin"; }
+  wait_healthy
+  engines | grep -q "${audit:-$PLUGIN}" && fail "plugin still configured after its removal: $(engines)"
+  [ -z "$(docker ps -q --filter label=com.docker.compose.project=yoda --filter label=com.docker.compose.service=broker)" ] \
+    || fail "the plugin's broker still runs after its removal"
+  docker compose images provider | grep -q yoda-provider-site && fail "still the site image after removing the plugin"
+  echo "PASS ./yoda plugin remove: back on the Yoda image, plugin and its services gone"
+fi
 if [ -n "$OIDC" ]; then
   # Users exist in iRODS before they sign in (Yoda creates them through group management).
   docker compose exec -T -u irods provider iadmin mkuser researcher@yoda.test rodsuser

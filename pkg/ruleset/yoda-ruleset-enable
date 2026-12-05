@@ -4,14 +4,13 @@
 Run by the package postinst when /etc/irods/server_config.json exists, and by the
 provider image entrypoint after iRODS setup. What the Ansible role yoda_rulesets does
 with git, make and pip happens at package build time; this only links files and
-registers the rule bases.
+registers the rule bases (through yoda-admin, which owns the rule engines in server_config.json).
 
   yoda-ruleset-enable [--check]
 
 Prints one "changed: ..." line per change. With --check it changes nothing and prints what it
 would change (configuration drift), so configuration management can report it.
 """
-import json
 import os
 import filecmp
 import shutil
@@ -23,8 +22,6 @@ CHECK = "--check" in sys.argv[1:]
 def changed(what):
     print(f"changed: {what}")
 
-IRL = "irods_rule_engine_plugin-irods_rule_language"
-PY = "irods_rule_engine_plugin-python"
 ETC_IRODS = "/etc/irods"
 LINKS = {
     "rules_uu": "/usr/share/yoda/ruleset",
@@ -62,33 +59,15 @@ def link(name, target):
     os.symlink(target, path)
 
 
-def register(cfg_path):
-    with open(cfg_path) as fh:
-        cfg = json.load(fh)
-    engines = cfg["plugin_configuration"]["rule_engines"]
-    dirty = False
-    irl = next((e for e in engines if e["plugin_name"] == IRL), None)
-    if irl is None:
-        sys.exit("no iRODS rule language engine in server_config.json")
-    rb = irl.setdefault("plugin_specific_configuration", {}).setdefault("re_rulebase_set", ["core"])
-    if "rules-uu" not in rb:
-        rb.insert(0, "rules-uu")
-        changed(f"rule base rules-uu registered in {cfg_path}")
-        dirty = True
-    if not any(e["plugin_name"] == PY for e in engines):
-        pos = engines.index(irl) + 1
-        engines.insert(pos, {"instance_name": PY + "-instance", "plugin_name": PY,
-                             "plugin_specific_configuration": {}})
-        changed(f"Python rule engine registered in {cfg_path}")
-        dirty = True
-    if dirty and not CHECK:
-        tmp = cfg_path + ".tmp"
-        with open(tmp, "w") as fh:
-            json.dump(cfg, fh, indent=4)
-        shutil.copymode(cfg_path, tmp)
-        st = os.stat(cfg_path)
-        os.chown(tmp, st.st_uid, st.st_gid)
-        os.replace(tmp, cfg_path)
+def register():
+    """Yoda's rule engines (rules-uu in the rule language engine, the Python engine) and the
+    enabled iRODS plugins: yoda-admin writes that part of server_config.json, the same way
+    `yoda-admin config render --component irods` does."""
+    sys.path.insert(0, "/usr/lib/yoda/admin")
+    from yoda_admin import config as cfgmod, render  # noqa: E402
+    full = cfgmod.with_defaults(cfgmod.load())
+    for path in render.irods_server_config(full, dry_run=CHECK):
+        changed(f"rule engines and plugins in {path}")
 
 
 def main():
@@ -98,7 +77,7 @@ def main():
         return 0
     for name, target in LINKS.items():
         link(name, target)
-    register(cfg)
+    register()
     if not CHECK:
         os.makedirs(EXECCMD, exist_ok=True)
     for s in EXEC_SCRIPTS:
