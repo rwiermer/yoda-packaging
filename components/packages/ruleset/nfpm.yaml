@@ -1,0 +1,62 @@
+name: yoda-ruleset
+arch: ${PKG_ARCH}
+platform: linux
+version: ${YODA_VERSION}
+release: ${YODA_PKG_RELEASE}
+maintainer: yoda-packaging project
+description: |
+  Yoda iRODS ruleset (UtrechtUniversity/yoda-ruleset ${YODA_RULESET_REF}) with its Python
+  dependencies vendored, the compiled iRODS rule language rule base and the Yoda core.re.
+  Install on every iRODS provider and resource server of a Yoda zone.
+license: GPL-3.0-only
+homepage: https://github.com/UtrechtUniversity/yoda-ruleset
+overrides:
+  deb:
+    depends:
+      - "yoda-admin (= ${YODA_VERSION}-${YODA_PKG_RELEASE})"
+      - "python3"
+      - "libmagic1"
+      - "openssh-client"     # publication: tools/securecopy.sh (ssh, scp)
+    recommends:
+      - "irods-rule-engine-plugin-python"
+  rpm:
+    depends:
+      - "yoda-admin = ${YODA_VERSION}-${YODA_PKG_RELEASE}"
+      - "python3"
+      - "file-libs"
+      - "openssh-clients"    # publication: tools/securecopy.sh (ssh, scp)
+    recommends:
+      - "irods-rule-engine-plugin-python"
+contents:
+  - src: /build/stage/ruleset/usr/share/yoda/ruleset
+    dst: /usr/share/yoda/ruleset
+    type: tree
+  - src: /etc/yoda/generated/ruleset/rules_uu.cfg
+    dst: /usr/share/yoda/ruleset/rules_uu.cfg
+    type: symlink
+  - src: /build/stage/ruleset/usr/lib/yoda/ruleset
+    dst: /usr/lib/yoda/ruleset
+    type: tree
+  - src: /build/stage/ruleset/core.re.in
+    dst: /usr/share/yoda/ruleset-irods/core.re.in
+  - src: /build/stage/ruleset/genquery.py
+    dst: /usr/share/yoda/ruleset-irods/genquery.py
+  - src: /build/src/packaging/components/packages/ruleset/core.py
+    dst: /usr/share/yoda/ruleset-irods/core.py
+  - src: /build/src/packaging/components/packages/ruleset/yoda-ruleset-enable
+    dst: /usr/sbin/yoda-ruleset-enable
+    file_info: {mode: 0755}
+  - src: /build/src/packaging/components/packages/ruleset/yoda-jobs.service
+    dst: /usr/lib/systemd/system/yoda-jobs.service
+  - dst: /etc/yoda/rules.d
+    type: dir
+    file_info: {mode: 0755}
+scripts:
+  postinstall: /build/src/packaging/components/packages/ruleset/postinst.sh
+  preremove: /build/src/packaging/components/packages/ruleset/preremove.sh
+
+# RPMs are signed when build-packages.sh gets a key (YODA_SIGNING_KEY); debs are not
+# signed individually, the apt repository metadata is (build/make-repo.sh).
+rpm:
+  signature:
+    key_file: ${YODA_RPM_SIGNING_KEY}

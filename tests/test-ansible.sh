@@ -32,6 +32,6 @@ $DOCKER rm -f "$NAME" >/dev/null 2>&1 || true
 trap '[ -n "${KEEP:-}" ] || $DOCKER rm -f "$NAME" >/dev/null 2>&1' EXIT
 $DOCKER run -d --name "$NAME" --hostname provider.yoda.test --add-host public.yoda.test:127.0.0.1 --privileged --cgroupns=host -v /sys/fs/cgroup:/sys/fs/cgroup:rw \
   --tmpfs /run:exec --tmpfs /run/lock "${CA[@]}" -v "$REPO:/srv/repo-current:ro" "${NEXT[@]}" \
-  -v "$HERE/ansible:/collections/ansible_collections/yoda/deploy:ro" -v "$HERE/tests/ansible:/test:ro" \
+  -v "$HERE/deploy/ansible:/collections/ansible_collections/yoda/deploy:ro" -v "$HERE/tests/ansible:/test:ro" \
   "$NAME" >/dev/null
 $DOCKER exec "$NAME" bash /test/inside.sh

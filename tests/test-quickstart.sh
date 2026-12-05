@@ -9,7 +9,7 @@
 #     that keeps the plugin configured, and ./yoda plugin remove
 set -euo pipefail
 here="$(cd "$(dirname "$0")/.." && pwd)"
-qs="$here/quickstart"
+qs="$here/deploy/quickstart"
 port="${YODA_HTTPS_PORT:-8443}"
 OIDC=; KEEP=; DCTEST=; PLUGIN=
 while [ $# -gt 0 ]; do case "$1" in --oidc) OIDC=1 ;; --keep) KEEP=1 ;; --datacite-test) DCTEST=1 ;;
@@ -21,6 +21,9 @@ cd "$qs"
 fail() { echo "FAIL: $*"; docker compose logs --tail 40 provider jobs portal davrods anubis-portal anubis-davrods edge \
   public public-harvest public-inbox datacite-mock broker || true; exit 1; }
 docker compose --profile oidc --profile publication --profile datacite-mock down -v --remove-orphans >/dev/null 2>&1 || true
+# Volumes of services only an earlier run's files declared (a plugin's broker): a stale RabbitMQ
+# volume makes the next broker refuse to boot.
+docker volume ls -q --filter label=com.docker.compose.project=yoda | xargs -r docker volume rm >/dev/null 2>&1 || true
 rm -rf config
 ./yoda init ${OIDC:+--oidc} --https-port "$port" --davrods-port "$dport" --davrods-anonymous-port "$aport" \
   --public-port "$pport" --irods-port "$iport" ${DCTEST:+--datacite test} >/dev/null

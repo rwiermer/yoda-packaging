@@ -1,0 +1,62 @@
+name: yoda-public
+arch: ${PKG_ARCH}
+platform: linux
+version: ${YODA_VERSION}
+release: ${YODA_PKG_RELEASE}
+maintainer: yoda-packaging project
+description: |
+  Yoda public host: the landing pages of published data packages, moai
+  (UtrechtUniversity/yoda-moai ${YODA_MOAI_REF}, OAI-PMH) with a prebuilt virtualenv, and the
+  SSH inbox the provider publishes to. Runs as yoda-moai.service on port 8083 behind a TLS
+  reverse proxy; yoda-moai-update.timer loads new metadata every 5 minutes.
+license: GPL-3.0-only
+homepage: https://github.com/UtrechtUniversity/yoda-moai
+overrides:
+  deb:
+    depends:
+      - "yoda-admin (= ${YODA_VERSION}-${YODA_PKG_RELEASE})"
+      - "python3"
+      - "python3.12"
+      - "libpython3.12t64"
+      - "apache2-bin"
+      - "libsqlite3-0"
+      - "openssh-server"
+  rpm:
+    depends:
+      - "yoda-admin = ${YODA_VERSION}-${YODA_PKG_RELEASE}"
+      - "python3"
+      - "python3.12"
+      - "python3.12-libs"
+      - "httpd-core"
+      - "sqlite-libs"
+      - "openssh-server"
+contents:
+  - src: /build/stage/public/usr/share/yoda/public
+    dst: /usr/share/yoda/public
+    type: tree
+  - src: /build/stage/public/usr/lib/yoda/moai
+    dst: /usr/lib/yoda/moai
+    type: tree
+  - src: /build/src/packaging/components/packages/public/moai.wsgi
+    dst: /usr/lib/yoda/public/moai.wsgi
+  - src: /build/src/packaging/components/packages/public/yoda-inbox-shell
+    dst: /usr/lib/yoda/public/yoda-inbox-shell
+    file_info:
+      mode: 0755
+  - src: /build/src/packaging/components/packages/public/yoda-moai.service
+    dst: /usr/lib/systemd/system/yoda-moai.service
+  - src: /build/src/packaging/components/packages/public/yoda-moai-update.service
+    dst: /usr/lib/systemd/system/yoda-moai-update.service
+  - src: /build/src/packaging/components/packages/public/yoda-moai-update.timer
+    dst: /usr/lib/systemd/system/yoda-moai-update.timer
+  - src: /build/src/packaging/components/packages/public/logrotate
+    dst: /etc/logrotate.d/yoda-moai
+    type: config|noreplace
+scripts:
+  preinstall: /build/src/packaging/components/packages/public/preinst.sh
+  postinstall: /build/src/packaging/components/packages/public/postinst.sh
+  preremove: /build/src/packaging/components/packages/public/preremove.sh
+
+rpm:
+  signature:
+    key_file: ${YODA_RPM_SIGNING_KEY}

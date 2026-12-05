@@ -138,7 +138,7 @@ command (`up`, `demo`, `dev up` ...) uses the same images, and Compose pulls the
 `./yoda up`:
 
 ```sh
-cd quickstart
+cd deploy/quickstart
 ./yoda init --registry ghcr.io/rwiermer --version 2.1.4
 ./yoda up
 ```
@@ -210,7 +210,7 @@ To run a change of your own in the images, or a version that has not been releas
 ```sh
 build/build-packages.sh noble    # deb packages into dist/noble (the images are built from these)
 build/build-images.sh            # yoda-provider, yoda-portal and yoda-davrods images
-cd quickstart
+cd deploy/quickstart
 ./yoda init                      # without --registry: the images you just built
 ./yoda up
 ```
@@ -419,7 +419,7 @@ sudo apt-get install -y python3-pytest python3-yaml jq           # Ubuntu 24.04
 sudo dnf -y install python3-pip jq && pip3 install --user pytest pyyaml   # Rocky, Alma or RHEL 9
 ```
 
-Then, in `quickstart/`:
+Then, in `deploy/quickstart/`:
 
 ```sh
 ./yoda dev up       # clones the pinned ruleset and portal into src/ and starts the stack with them

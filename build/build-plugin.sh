@@ -10,7 +10,7 @@
 #   outdir   default dist/<target>; the packages are named as the plugin's CMake packaging names
 #            them. build/make-repo.sh then publishes them in the Yoda repository with the rest.
 #
-# Then describe the plugin in a catalog entry (plugins/<name>.yml, or /etc/yoda/plugins on a
+# Then describe the plugin in a catalog entry (components/plugins/<name>.yml, or /etc/yoda/plugins on a
 # site) and enable it in yoda.yml: docs/plugins.md. Rebuild for every iRODS upgrade: a plugin
 # depends on one exact irods-runtime.
 # BUILD_CA_BUNDLE=/path/ca.crt adds an extra CA for downloads during the build only.
