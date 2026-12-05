@@ -44,6 +44,9 @@ SCHEMA: Dict[str, Dict[str, tuple]] = {
         "port": (int, 5432),
         "name": (str, "ICAT"),
         "user": (str, "irods"),
+        # Yoda's trigram indexes for portal search and browse (`zone upgrade` creates them,
+        # with the pg_trgm extension); false drops them again.
+        "yoda_indexes": (bool, True),
     },
     "urls": {
         "portal": (str, "portal.yoda.test"),

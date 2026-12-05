@@ -17,6 +17,7 @@ files it writes.
 | Which Yoda release | the package repository channel (`yoda_channel`) | the package manager | `/usr/...` |
 | Which iRODS release | `yoda_irods_version` (Ansible) / `IRODS_VERSION` (`versions.env`, images) | the package manager | — |
 | Zone content and schema (collections, groups, metadata schemas) | the ruleset package (migrations) | `yoda-admin zone upgrade` | the iRODS catalog |
+| Yoda's catalog indexes (trigram indexes for portal search and browse, extension `pg_trgm`) | `database.yoda_indexes` in `yoda.yml` (default `true`; `false` drops them) | `yoda-admin zone upgrade`, as the catalog role (needs PostgreSQL 13+, where the database owner may create `pg_trgm`; otherwise a superuser runs `CREATE EXTENSION pg_trgm` once) | indexes `idx_yoda_*` in the catalog database |
 
 There are no other sources. Environment variables do not override `yoda.yml`, and the
 containers read the same `yoda.yml`, secrets and TLS directory as the packages.

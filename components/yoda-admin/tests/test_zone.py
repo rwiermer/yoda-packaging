@@ -6,6 +6,7 @@ import pytest
 from yoda_admin import config as cfgmod
 from yoda_admin import paths, zone
 
+from conftest import write
 from fake_irods import FakeIrods
 
 
@@ -20,6 +21,7 @@ def irods(root, monkeypatch):
                 fh.write(f'{{"schema": "{s}", "file": "{f}"}}')
     for d in ("terms", "templates", "licenses", "file_formats"):
         os.makedirs(os.path.join(paths.RULESET_ROOT, d))
+    write(os.path.join(paths.SECRETS, "icat_db_password"), "dbpw", 0o600)
     return fake
 
 
@@ -230,3 +232,46 @@ def test_public_host_avus_and_verbose_mode(irods):
     zone.upgrade(cfgmod.with_defaults({"urls": {"public": "public.example.org:8443"}}))
     assert ("/tempZone/yoda", "org_publication_verbose_mode") not in irods.avus
     assert irods.avus[("/tempZone/yoda", "org_public_host")] == "public.example.org"
+
+
+def test_catalog_indexes_created_once_with_the_extension(irods):
+    zone.upgrade(cfgmod.with_defaults({}))
+    assert irods.pg_ext == {"pg_trgm"}
+    assert set(irods.pg_idx) == set(zone.CATALOG_INDEXES)
+    assert irods.pg_env["PGPASSWORD"] == "dbpw"
+    n = len(irods.log)
+    assert zone.upgrade(cfgmod.with_defaults({})).changed == []
+    assert not [a for a in irods.log[n:] if a[0] == "psql"]
+
+
+def test_invalid_catalog_index_is_rebuilt(irods):
+    irods.pg_ext.add("pg_trgm")
+    irods.pg_idx = {n: "t" for n in zone.CATALOG_INDEXES}
+    irods.pg_idx["idx_yoda_meta1"] = "f"      # an interrupted CREATE INDEX CONCURRENTLY
+    c = zone.upgrade(cfgmod.with_defaults({}))
+    assert "catalog index idx_yoda_meta1" in c.changed
+    assert irods.pg_idx["idx_yoda_meta1"] == "t"
+    assert [a[1].split()[0] for a in irods.log if a[0] == "psql"] == ["DROP", "CREATE"]
+
+
+def test_catalog_indexes_off_drops_them(irods):
+    irods.pg_ext.add("pg_trgm")
+    irods.pg_idx = {n: "t" for n in zone.CATALOG_INDEXES}
+    zone.upgrade(cfgmod.with_defaults({"database": {"yoda_indexes": False}}))
+    assert irods.pg_idx == {}
+
+
+def test_catalog_password_from_server_config(irods):
+    import json
+    os.remove(os.path.join(paths.SECRETS, "icat_db_password"))
+    write(paths.p("/etc/irods/server_config.json"),
+          json.dumps({"plugin_configuration": {"database": {"password": "fromcfg"}}}))
+    zone.upgrade(cfgmod.with_defaults({}))
+    assert irods.pg_env["PGPASSWORD"] == "fromcfg"
+
+
+def test_extension_denied_says_what_to_do(irods):
+    irods.pg_ext_denied = True
+    with pytest.raises(zone.ZoneError, match="CREATE EXTENSION pg_trgm.*yoda_indexes: false"):
+        zone.upgrade(cfgmod.with_defaults({}))
+    assert ("/tempZone", zone.LOCK_ATTR) not in irods.avus
