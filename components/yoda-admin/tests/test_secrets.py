@@ -81,3 +81,16 @@ def test_ssh_keys_are_skipped_without_ssh_keygen(root, monkeypatch):
     monkeypatch.setattr(secrets.shutil, "which", lambda _n: None)
     created = secrets.init()
     assert "publication_ssh_key" not in created and "flask_secret_key" in created
+
+
+def test_service_account_group_reads_the_token_database_password(root):
+    import getpass
+    import pwd
+    import yaml
+    me = getpass.getuser()
+    with open(os.path.join(paths.ETC, "yoda.yml"), "w") as fh:
+        yaml.safe_dump({"zone": {"service_account": me}}, fh)
+    assert secrets.wanted("token_database_password") == (0o640, pwd.getpwnam(me).pw_gid)
+    with open(os.path.join(paths.ETC, "yoda.yml"), "w") as fh:
+        yaml.safe_dump({"zone": {"service_account": "no-such-user-xyz"}}, fh)
+    assert secrets.wanted("token_database_password") == (0o600, 0)         # not on this host

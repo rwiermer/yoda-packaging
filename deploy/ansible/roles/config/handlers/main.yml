@@ -5,6 +5,8 @@
   ansible.builtin.shell: |
     svc="yoda-portal yoda-davrods yoda-jobs yoda-moai"
     case "$RENDERED" in *"/etc/irods/"*) svc="irods $svc" ;; esac
+    # The yoda-jobs drop-in for zone.service_account (yoda-admin writes it).
+    case "$RENDERED" in *"/etc/systemd/"*) systemctl daemon-reload ;; esac
     units=$(for u in $svc; do systemctl cat "$u" >/dev/null 2>&1 && echo "$u"; done)
     [ -z "$units" ] || systemctl try-restart $units
   environment:

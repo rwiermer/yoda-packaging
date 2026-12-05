@@ -13,17 +13,71 @@
   vars: {_host: "{{ yoda_effective.zone.host }}"}
   when: yoda_provider_check_host | default(true)
 
+- name: iRODS service account and group (yoda_service_account, yoda_service_group)
+  ansible.builtin.set_fact:
+    _svc: "{{ yoda_effective.zone.service_account }}"
+    _svc_group: "{{ yoda_service_group }}"
+
+- name: The service account is not root
+  ansible.builtin.assert:
+    that: [_svc != 'root', _svc_group != 'root']
+    fail_msg: iRODS refuses to run as root; choose another yoda_service_account / yoda_service_group.
+
 - name: iRODS service group
-  ansible.builtin.group: {name: irods, system: true}
+  ansible.builtin.group:
+    name: "{{ _svc_group }}"
+    gid: "{{ yoda_service_gid | default(omit, true) }}"
+    system: true
 
 - name: iRODS service account (the iRODS 5 packages leave this to the installer)
   ansible.builtin.user:
-    name: irods
-    group: irods
+    name: "{{ _svc }}"
+    uid: "{{ yoda_service_uid | default(omit, true) }}"
+    group: "{{ _svc_group }}"
     system: true
     home: /var/lib/irods
     create_home: false
     shell: /bin/bash
+
+# A host set up under another account (yoda_service_account changed): the owner of
+# server_config.json is the account iRODS was set up for.
+- name: Account the existing iRODS setup belongs to
+  ansible.builtin.stat: {path: /etc/irods/server_config.json, get_checksum: false}
+  register: _svc_setup
+
+- name: Move an existing iRODS setup to the service account (yoda_service_account_migrate)
+  when: _svc_setup.stat.exists and (_svc_setup.stat.pw_name != _svc or _svc_setup.stat.gr_name != _svc_group)
+  block:
+    - name: Changing the service account of a running zone needs yoda_service_account_migrate
+      ansible.builtin.assert:
+        that: yoda_service_account_migrate | bool
+        fail_msg: >-
+          iRODS on this host was set up for {{ _svc_setup.stat.pw_name }}:{{ _svc_setup.stat.gr_name }},
+          not {{ _svc }}:{{ _svc_group }}. Set yoda_service_account_migrate: true (and
+          yoda_service_account_migrate_paths for vaults outside /var/lib/irods) to stop iRODS and give
+          its files to {{ _svc }}, or keep yoda_service_account at {{ _svc_setup.stat.pw_name }}.
+
+    - name: iRODS and the jobs stopped
+      ansible.builtin.systemd_service: {name: "{{ item }}", state: stopped}
+      loop: [yoda-jobs, irods]
+      failed_when: false          # not installed: nothing to stop
+
+    - name: Files of the old account to the new one
+      ansible.builtin.command:
+        argv: [chown, -R, "--from={{ _svc_setup.stat.uid }}", "{{ _svc }}:{{ _svc_group }}", --, "{{ item }}"]
+        removes: "{{ item }}"         # only paths that exist
+      loop: "{{ ['/etc/irods', '/var/lib/irods', '/var/lib/yoda/ruleset', '/var/log/yoda/jobs']
+                + yoda_service_account_migrate_paths }}"
+      notify: [restart irods, restart yoda-jobs]
+
+    # The iRODS packages read it on every upgrade and give /etc/irods to the account it names.
+    - name: iRODS packages know the new account
+      ansible.builtin.copy:
+        dest: /etc/irods/service_account.config
+        content: "IRODS_SERVICE_ACCOUNT_NAME={{ _svc }}\nIRODS_SERVICE_GROUP_NAME={{ _svc_group }}\n"
+        owner: "{{ _svc }}"
+        group: "{{ _svc_group }}"
+        mode: "0644"
 
 # Publication: secrets init makes the provider's SSH key (publication_ssh_key) with ssh-keygen,
 # and tools/securecopy.sh runs ssh and scp.
@@ -154,12 +208,14 @@
 
 # iRODS's TLS files and catalog connection come from /etc/yoda through yoda-admin (the config
 # role renders them on every run; on a first install the service account did not exist then).
-- name: iRODS settings from yoda.yml (TLS files, catalog connection)
-  ansible.builtin.command: yoda-admin config render --component irods{{ ' --check' if ansible_check_mode else '' }}
+# With the ruleset: its directories and the yoda-jobs drop-in for the service account.
+- name: iRODS settings from yoda.yml (TLS files, catalog connection, service account)
+  ansible.builtin.command: >-
+    yoda-admin config render --component ruleset --component irods{{ ' --check' if ansible_check_mode else '' }}
   check_mode: false
   register: _render_irods
   changed_when: "'changed: none' not in _render_irods.stdout"
-  notify: restart irods
+  notify: [restart irods, restart yoda-jobs]
 
 # The same command the container entrypoint runs: registers the ODBC driver, then runs
 # setup_irods.py on an empty catalog, or writes what it would have written when the catalog
@@ -230,7 +286,7 @@
 # does a server that does not answer).
 - name: Zone at the packaged version (migrations and content sync; idempotent)
   ansible.builtin.command: >-
-    runuser -u irods -- yoda-admin zone upgrade {{ '--dry-run' if ansible_check_mode else '--wait 120' }}
+    runuser -u {{ _svc }} -- yoda-admin zone upgrade {{ '--dry-run' if ansible_check_mode else '--wait 120' }}
   args: {chdir: /}
   check_mode: false
   register: _zone

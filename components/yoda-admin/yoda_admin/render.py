@@ -276,6 +276,67 @@ def _put(path: str, data: bytes, mode: int, uid: int, gid: int, dry_run: bool) -
     return True
 
 
+# The account the packaged units run as (yoda-jobs.service: User=, Group=), and where a different
+# zone.service_account goes instead: a systemd drop-in, so the packages stay the same everywhere.
+PACKAGED_ACCOUNT = ("irods", "irods")
+JOBS_DROPIN = "/etc/systemd/system/yoda-jobs.service.d/50-yoda-service-account.conf"
+# Directories the ruleset and the jobs write to, owned by the service account (0750).
+RULESET_DIRS = ("/var/lib/yoda/ruleset", "/var/lib/yoda/ruleset/pregenerated", "/var/log/yoda/jobs")
+
+
+def service_account(full: Dict[str, Any]) -> Optional[pwd.struct_passwd]:
+    """The iRODS service account (zone.service_account), None when it does not exist on this host."""
+    try:
+        return pwd.getpwnam(full["zone"]["service_account"])
+    except KeyError:
+        return None
+
+
+def jobs_dropin(full: Dict[str, Any]) -> str:
+    """The yoda-jobs.service drop-in for a service account other than the packaged one ('' if none)."""
+    acct = service_account(full)
+    if acct is None:
+        return ""
+    names = (acct.pw_name, grp.getgrgid(acct.pw_gid).gr_name)
+    if names == PACKAGED_ACCOUNT:
+        return ""
+    return (HEADER + "# zone.service_account: the scheduler runs as this account instead of irods:irods.\n"
+            f"[Service]\nUser={names[0]}\nGroup={names[1]}\n")
+
+
+def ruleset_account_files(full: Dict[str, Any], dry_run: bool = False) -> List[str]:
+    """What the ruleset needs from the service account: its directories (RULESET_DIRS) owned by
+    it, and the yoda-jobs.service drop-in when it is not irods:irods. Nothing when it does not
+    exist yet (the provider role and the container create it, then render again)."""
+    acct = service_account(full)
+    if acct is None:
+        return []
+    changed = []
+    for d in map(paths.p, RULESET_DIRS):
+        try:
+            st = os.stat(d)
+        except FileNotFoundError:
+            st = None
+        if st is not None and (st.st_uid, st.st_gid) == (acct.pw_uid, acct.pw_gid) \
+                and stat.S_IMODE(st.st_mode) == 0o750:
+            continue
+        changed.append(d)
+        if dry_run:
+            continue
+        os.makedirs(d, mode=0o750, exist_ok=True)
+        os.chmod(d, 0o750)
+        os.chown(d, acct.pw_uid, acct.pw_gid)
+    dropin, content = paths.p(JOBS_DROPIN), jobs_dropin(full)
+    if content:
+        if _write_file(dropin, content, 0o644, dry_run=dry_run):
+            changed.append(dropin)
+    elif os.path.lexists(dropin):
+        changed.append(dropin)
+        if not dry_run:
+            os.unlink(dropin)
+    return changed
+
+
 IRODS_TLS_FILES = ("provider.crt", "provider.key", "dhparams.pem")
 
 
@@ -305,6 +366,14 @@ def irods_files(full: Dict[str, Any], dry_run: bool = False) -> List[str]:
             with open(os.path.join(src, f), "rb") as fh:
                 if _put(target, fh.read(), 0o600, uid, gid, dry_run):
                     changed.append(target)
+    # The iRODS packages read the service account from here on every upgrade (and give it
+    # /etc/irods and parts of /var/lib/irods); setup_irods.py writes it once.
+    if os.path.isdir(paths.p("/etc/irods")):
+        f = paths.p("/etc/irods/service_account.config")
+        data = (f"IRODS_SERVICE_ACCOUNT_NAME={acct.pw_name}\n"
+                f"IRODS_SERVICE_GROUP_NAME={grp.getgrgid(gid).gr_name}\n").encode()
+        if _put(f, data, 0o644, uid, gid, dry_run):
+            changed.append(f)
     changed += irods_server_config(full, dry_run=dry_run)
     return changed
 
@@ -451,6 +520,7 @@ def render_all(raw: Dict[str, Any], components: List[str], version: str,
             p = os.path.join(paths.GENERATED, "ruleset", "core.re")
             if _write(p, core_re, 0o644):
                 changed.append(p)
+        changed += ruleset_account_files(full, dry_run=dry_run)
     if "irods" in components:
         changed += irods_files(full, dry_run=dry_run)
         changed += publication_files(full, dry_run=dry_run)

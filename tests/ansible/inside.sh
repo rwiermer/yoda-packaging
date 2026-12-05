@@ -252,4 +252,41 @@ if [ -d /srv/repo-next ]; then
   run --check -e yoda_package_cache_valid_time=0 > /tmp/check5.log 2>&1 && [ "$(changed /tmp/check5.log)" = 0 ] || { grep -B3 -A8 '^changed:' /tmp/check5.log | head -40; fail "drift after the update"; }
   pass "update: $before -> $after, services restarted, zone healthy, check mode clean"
 fi
+echo "== service account: move the running zone from irods to another account (yoda_service_account)"
+SVC=yodasvc
+run -e yoda_service_account=$SVC > /tmp/run10.log 2>&1 && fail "a run moved the zone to $SVC without yoda_service_account_migrate"
+grep -q "yoda_service_account_migrate: true" /tmp/run10.log || { tail -30 /tmp/run10.log; fail "no message about yoda_service_account_migrate"; }
+systemctl is-active -q irods || fail "the refused run stopped iRODS"
+pass "a changed yoda_service_account alone stops the run, iRODS keeps running"
+run -e yoda_service_account=$SVC -e yoda_service_account_migrate=true > /tmp/run11.log 2>&1 || { tail -40 /tmp/run11.log; fail "run moving the zone to $SVC"; }
+grep -q "^  service_account: $SVC" /etc/yoda/yoda.yml || fail "zone.service_account not in yoda.yml"
+for p in /etc/irods/server_config.json /etc/irods/tls/provider.key /var/lib/irods /var/lib/irods/Vault /var/lib/irods/.irods \
+         /var/lib/irods/.ssh/yoda_publication /var/lib/yoda/ruleset /var/log/yoda/jobs; do
+  [ "$(stat -c %U:%G "$p")" = "$SVC:$SVC" ] || fail "$p is $(stat -c %U:%G "$p"), not $SVC:$SVC"
+done
+[ -z "$(find /etc/irods /var/lib/irods /var/lib/yoda/ruleset /var/log/yoda/jobs -user irods | head -3)" ] || fail "files left to irods"
+grep -q "^IRODS_SERVICE_ACCOUNT_NAME=$SVC\$" /etc/irods/service_account.config || fail "service_account.config names another account"
+[ "$(stat -c %G /etc/yoda/secrets/token_database_password /etc/yoda/generated/ruleset/rules_uu.cfg | sort -u)" = "$SVC" ] \
+  || fail "token_database_password or rules_uu.cfg not readable by $SVC"
+for u in irods yoda-jobs; do
+  [ "$(systemctl show -p User --value $u)" = "$SVC" ] || fail "$u runs as $(systemctl show -p User --value $u)"
+  systemctl is-active -q $u || { journalctl -u $u -n 20 --no-pager; fail "$u not active as $SVC"; }
+done
+[ -z "$(ps -u irods -o pid= | head -1)" ] || fail "processes left as irods: $(ps -u irods -o comm= | sort -u | tr '\n' ' ')"
+pass "files, secrets, iRODS and yoda-jobs moved to $SVC"
+su $SVC -s /bin/bash -c "yoda-admin check --zone" > /tmp/check.log 2>&1 || { cat /tmp/check.log; fail "yoda-admin check as $SVC"; }
+curl -s -u "rods:$pw" -o /tmp/down2.bin http://127.0.0.1:8081/rods/vm-test.bin
+[ "$(sha256sum < /tmp/up.bin)" = "$(sha256sum < /tmp/down2.bin)" ] || fail "WebDAV download after the move differs"
+code="$(curl -s -u "rods:$pw" -T /tmp/up.bin -o /dev/null -w '%{http_code}' http://127.0.0.1:8081/rods/vm-svc.bin)"
+[ "$code" = 201 ] || [ "$code" = 204 ] || fail "WebDAV upload after the move (HTTP $code)"
+( cd / && runuser -u $SVC -- "$SC" /tmp/VM-TEST-1.html public.yoda.test inbox /var/www/landingpages/vm-test/VM/TEST-2.html ) \
+  > /tmp/securecopy.log 2>&1 || { cat /tmp/securecopy.log; fail "securecopy.sh as $SVC"; }
+su $SVC -s /bin/bash -c "yoda-admin zone status" | grep -q '"pending": \[\]' || fail "zone status as $SVC"
+pass "zone healthy as $SVC: check, WebDAV (old and new data), publication copy, zone status"
+run -e yoda_service_account=$SVC > /tmp/run12.log 2>&1 || { tail -40 /tmp/run12.log; fail "run as $SVC"; }
+grep -E 'changed=0 ' /tmp/run12.log >/dev/null || { grep -B3 'changed:' /tmp/run12.log | head -30; fail "a second run as $SVC changed something"; }
+run -e yoda_service_account=$SVC --check > /tmp/check12.log 2>&1 && [ "$(changed /tmp/check12.log)" = 0 ] \
+  || { grep -B3 -A8 '^changed:' /tmp/check12.log | head -40; fail "check mode not clean as $SVC"; }
+pass "next run as $SVC: changed=0, check mode clean"
+
 echo "ALL PASSED (ansible, $(. /etc/os-release; echo "$ID $VERSION_ID"))"

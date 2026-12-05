@@ -4,6 +4,19 @@
 # yoda-packaging). Packages listed here (name, deb, deb_sha256, rpm, rpm_sha256) are still
 # installed. iRODS plugins are enabled in yoda.yml: irods.plugins (docs/plugins.md).
 yoda_microservices: []
+# The iRODS service account is yoda_service_account (config role; zone.service_account in yoda.yml).
+# Its primary group (default: the account's name), and fixed IDs, e.g. for a vault on NFS (default:
+# the next free system IDs). Both are created when missing; an existing account gets this group
+# and the home /var/lib/irods (the iRODS packages and setup_irods.py expect it there).
+yoda_service_group: "{{ yoda_effective.zone.service_account }}"
+yoda_service_uid: null
+yoda_service_gid: null
+# A host whose iRODS already runs as another account stops with a message unless this is true:
+# then iRODS and the jobs stop, and everything the old account owns in /etc/irods, /var/lib/irods
+# (the default vault included), /var/lib/yoda/ruleset, /var/log/yoda/jobs and the paths in
+# yoda_service_account_migrate_paths (vaults of other resources) goes to the new one.
+yoda_service_account_migrate: false
+yoda_service_account_migrate_paths: []
 # Run `yoda-admin zone upgrade` (first install and every upgrade).
 yoda_zone_upgrade: true
 yoda_jobs: true

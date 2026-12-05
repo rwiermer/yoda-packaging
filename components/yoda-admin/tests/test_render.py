@@ -1,4 +1,6 @@
+import grp
 import os
+import pwd
 import stat
 
 import pytest
@@ -185,10 +187,13 @@ def test_irods_component_owns_catalog_connection_and_tls(root):
     raw = {"zone": {"service_account": me}, "database": {"host": "db.example.org"}}
     key = paths.p("/etc/irods/tls/provider.key")
     # Check mode: both differ, nothing written.
+    acct = paths.p("/etc/irods/service_account.config")
     assert sorted(render.render_all(raw, ["irods"], "1", dry_run=True)) == sorted(
-        [paths.p("/etc/irods/tls"), key, cfg])
+        [paths.p("/etc/irods/tls"), key, acct, cfg])
     assert json.load(open(cfg))["plugin_configuration"]["database"]["password"] == "old-pw"
-    assert sorted(render.render_all(raw, ["irods"], "1")) == sorted([paths.p("/etc/irods/tls"), key, cfg])
+    assert sorted(render.render_all(raw, ["irods"], "1")) == sorted([paths.p("/etc/irods/tls"), key, acct, cfg])
+    group = grp.getgrgid(pwd.getpwnam(me).pw_gid).gr_name
+    assert open(acct).read() == f"IRODS_SERVICE_ACCOUNT_NAME={me}\nIRODS_SERVICE_GROUP_NAME={group}\n"
     db = json.load(open(cfg))["plugin_configuration"]["database"]
     assert (db["host"], db["password"], db["odbc_driver"]) == ("db.example.org", "new-pw", "PostgreSQL")
     assert json.load(open(cfg))["zone_key"] == "keep-me"             # iRODS's own settings stay
@@ -269,3 +274,32 @@ def test_known_hosts_on_port_22_has_no_brackets(root):
     full = cfgmod.with_defaults({"publication": dict(PUB["publication"], public_ssh_port=22)})
     assert render.known_hosts_line(full).startswith("inbox.internal ssh-ed25519 ")
     assert render.known_hosts_line(cfgmod.with_defaults({})) == ""
+
+
+def test_ruleset_directories_and_jobs_dropin_follow_the_service_account(root, monkeypatch):
+    import getpass
+    me = getpass.getuser()
+    pw = pwd.getpwnam(me)
+    raw = {"zone": {"service_account": me}}
+    dirs = [paths.p(d) for d in render.RULESET_DIRS]
+    dropin = paths.p(render.JOBS_DROPIN)
+    assert sorted(render.ruleset_account_files(cfgmod.with_defaults(raw), dry_run=True)) == sorted(dirs + [dropin])
+    assert not os.path.exists(dirs[0])
+    render.render_all(raw, ["ruleset"], "1")
+    for d in dirs:
+        st = os.stat(d)
+        assert (st.st_uid, st.st_gid, stat.S_IMODE(st.st_mode)) == (pw.pw_uid, pw.pw_gid, 0o750)
+    group = grp.getgrgid(pw.pw_gid).gr_name
+    assert f"[Service]\nUser={me}\nGroup={group}\n" in open(dropin).read()
+    assert render.ruleset_account_files(cfgmod.with_defaults(raw)) == []
+    # The account the package's unit names already: no drop-in (and an old one goes).
+    monkeypatch.setattr(render, "PACKAGED_ACCOUNT", (me, group))
+    assert render.ruleset_account_files(cfgmod.with_defaults(raw)) == [dropin]
+    assert not os.path.exists(dropin)
+    # Not on this host (yet): nothing.
+    assert render.ruleset_account_files(cfgmod.with_defaults({"zone": {"service_account": "no-such-user-xyz"}})) == []
+
+
+def test_service_account_name_is_validated():
+    assert cfgmod.validate({"zone": {"service_account": "yoda-svc"}}) == []
+    assert any("zone.service_account" in e for e in cfgmod.validate({"zone": {"service_account": "Bad Name"}}))

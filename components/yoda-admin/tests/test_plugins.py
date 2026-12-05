@@ -2,7 +2,9 @@
 import getpass
 import glob
 import json
+import grp
 import os
+import pwd
 import shutil
 
 import pytest
@@ -120,6 +122,13 @@ def test_validation_rejects_a_non_mapping(cat):
     assert cfgmod.validate({"irods": {"plugins": ["audit-amqp"]}})
 
 
+def _service_account_config():
+    """What render writes next to server_config.json for the iRODS packages (converged)."""
+    me = getpass.getuser()
+    write(paths.p("/etc/irods/service_account.config"),
+          f"IRODS_SERVICE_ACCOUNT_NAME={me}\nIRODS_SERVICE_GROUP_NAME={grp.getgrgid(pwd.getpwnam(me).pw_gid).gr_name}\n", 0o644)
+
+
 def _server_config(path, engines):
     sc = {"plugin_configuration": {"database": {"technology": "postgres", "host": "localhost", "port": 5432,
                                                 "name": "ICAT", "username": "irods", "password": "pw"},
@@ -134,6 +143,7 @@ def test_render_owns_rule_engines_drift_and_repair(cat):
     raw = {"zone": {"service_account": me}}
     full = cfgmod.with_defaults(raw)
     _server_config(cfg, plugins.server_parts(full)["rule_engines"])
+    _service_account_config()
     assert render.render_all(raw, ["irods"], "1", dry_run=True) == []          # converged
 
     # A hand-added engine is drift: reported, then put back.

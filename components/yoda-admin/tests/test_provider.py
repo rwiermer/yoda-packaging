@@ -119,3 +119,16 @@ def test_database_that_never_answers(host, full):
     host(Down())
     with pytest.raises(provider.ProviderError, match="does not answer"):
         provider.setup(full, wait_db=0)
+
+
+def test_service_account_comes_from_yoda_yml(root, full):
+    import getpass
+    import grp
+    import pwd
+    secrets.init()
+    assert provider.setup_input(full)["host_system_information"] == {
+        "service_account_user_name": "irods", "service_account_group_name": "irods"}   # not on this host yet
+    me = getpass.getuser()
+    full["zone"]["service_account"] = me
+    assert provider.account(full) == (me, grp.getgrgid(pwd.getpwnam(me).pw_gid).gr_name)
+    assert provider.setup_input(full)["host_system_information"]["service_account_user_name"] == me

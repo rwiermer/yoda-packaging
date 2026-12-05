@@ -10,6 +10,7 @@ import ast
 import copy
 import glob
 import os
+import re
 from typing import Any, Dict, List, Optional
 
 import yaml
@@ -347,6 +348,8 @@ def validate(cfg: Dict[str, Any], ruleset_root: Optional[str] = None) -> List[st
         # Structural errors first: the semantic checks below need well-typed sections.
         return errors
     full = with_defaults(cfg)
+    if not re.fullmatch(r"[a-z_][a-z0-9_-]{0,31}", full["zone"]["service_account"]):
+        errors.append("zone.service_account: expected an account name, e.g. irods")
     if full["zone"]["auth_scheme"] not in AUTH_SCHEMES:
         errors.append(f"zone.auth_scheme: must be one of {', '.join(AUTH_SCHEMES)}")
     if full["davrods"]["auth_scheme"] not in ("Native", "PAM"):

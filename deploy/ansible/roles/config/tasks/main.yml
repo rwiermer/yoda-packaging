@@ -21,11 +21,37 @@
     - {path: /etc/yoda/yoda.d, mode: "0755"}
     - {path: /etc/yoda/tls, mode: "0755"}
 
+- name: yoda_service_account and yoda_config agree on the service account
+  ansible.builtin.assert:
+    that: _given in ['', yoda_service_account]
+    fail_msg: >-
+      yoda_config.zone.service_account is {{ _given }} but yoda_service_account is
+      {{ yoda_service_account }}: set only yoda_service_account.
+  vars: {_given: "{{ (yoda_config.zone | default({})).service_account | default('') }}"}
+
+# Before yoda.yml names another account: a refused run leaves the host as it was. The provider
+# role does the move (docs/ansible.md, "The service account").
+- name: Account an existing iRODS setup belongs to
+  ansible.builtin.stat: {path: /etc/irods/server_config.json, get_checksum: false}
+  register: _irods_setup
+
+- name: Changing the service account of a running zone needs yoda_service_account_migrate
+  ansible.builtin.assert:
+    that: yoda_service_account_migrate | default(false) | bool
+    fail_msg: >-
+      iRODS on this host was set up for {{ _irods_setup.stat.pw_name }}, not {{ yoda_service_account }}.
+      Set yoda_service_account_migrate: true (and yoda_service_account_migrate_paths for vaults
+      outside /var/lib/irods) to stop iRODS and give its files to {{ yoda_service_account }}, or keep
+      yoda_service_account at {{ _irods_setup.stat.pw_name }}.
+  when: _irods_setup.stat.exists and _irods_setup.stat.pw_name != yoda_service_account
+
 - name: yoda.yml
   ansible.builtin.copy:
     dest: /etc/yoda/yoda.yml
-    content: "{{ {'version': 1} | combine(yoda_config) | to_nice_yaml(indent=2, sort_keys=false) }}"
+    content: "{{ {'version': 1} | combine(_account, yoda_config, recursive=true) | to_nice_yaml(indent=2, sort_keys=false) }}"
     mode: "0644"
+  vars:
+    _account: "{{ {} if yoda_service_account == 'irods' else {'zone': {'service_account': yoda_service_account}} }}"
   notify: yoda restart services     # the services read it at start (jobs, portal, DavRODS)
 
 - name: Drop-ins

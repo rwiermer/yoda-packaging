@@ -15,6 +15,7 @@ yoda-ruleset-enable keep the parts that come from yoda.yml in line, and setup ch
 """
 from __future__ import annotations
 
+import grp
 import json
 import os
 import pwd
@@ -23,13 +24,12 @@ import subprocess
 import sys
 import tempfile
 import time
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Tuple
 
 from . import paths, secrets
 
 TLS = "/etc/yoda/tls"                                          # CA, readable by clients
-TLS_SERVER = "/etc/irods/tls"                                  # key copied here, owned by irods
-ACCOUNT = "irods"                                              # the iRODS service account
+TLS_SERVER = "/etc/irods/tls"                                  # key copied here, owned by the service account
 SETUP_IRODS = "/var/lib/irods/scripts/setup_irods.py"
 ODBC_DRIVERS = ["/usr/lib/x86_64-linux-gnu/odbc/psqlodbcw.so", "/usr/lib64/psqlodbcw.so"]
 
@@ -43,6 +43,16 @@ def _need(name: str) -> str:
     if not v:
         raise ProviderError(f"missing secret {name} (looked in {', '.join(secrets.search_dirs())})")
     return v
+
+
+def account(full: Dict[str, Any]) -> Tuple[str, str]:
+    """The iRODS service account (zone.service_account) and its group: the account's primary
+    group once it exists, else a group of the same name (setup_irods.py creates both)."""
+    user = full["zone"]["service_account"]
+    try:
+        return user, grp.getgrgid(pwd.getpwnam(user).pw_gid).gr_name
+    except KeyError:
+        return user, user
 
 
 def setup_input(full: Dict[str, Any]) -> Dict[str, Any]:
@@ -169,12 +179,13 @@ def setup_input(full: Dict[str, Any]) -> Dict[str, Any]:
         "zone_port": z["port"],
         "zone_user": "rods",
     }
+    user, group = account(full)
     setup = {
         "admin_password": _need("irods_admin_password"),
         "default_resource_directory": "/var/lib/irods/Vault",
         "default_resource_name": z["default_resource"],
-        "host_system_information": {"service_account_group_name": "irods",
-                                    "service_account_user_name": "irods"},
+        "host_system_information": {"service_account_group_name": group,
+                                    "service_account_user_name": user},
         "service_account_environment": env,
         "server_config": server,
     }
@@ -185,32 +196,37 @@ def _irods_home() -> str:
     return paths.p("/var/lib/irods")
 
 
-def _chown(path: str) -> None:
+def _user(s: Dict[str, Any]) -> str:
+    return s["host_system_information"]["service_account_user_name"]
+
+
+def _chown(path: str, user: str) -> None:
     """Give a file to the service account (when it exists and we may: not in the unit tests)."""
     try:
-        pw = pwd.getpwnam(ACCOUNT)
+        pw = pwd.getpwnam(user)
         os.chown(path, pw.pw_uid, pw.pw_gid)
     except (KeyError, PermissionError):
         pass
 
 
-def _write(path: str, text: str, mode: int = 0o600) -> None:
+def _write(path: str, text: str, user: str, mode: int = 0o600) -> None:
     os.makedirs(os.path.dirname(path), exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path))
     with os.fdopen(fd, "w") as fh:
         fh.write(text)
     os.chmod(tmp, mode)
-    _chown(tmp)
+    _chown(tmp, user)
     os.replace(tmp, path)
 
 
 def write_environment(full: Dict[str, Any]) -> str:
     """The service account's client environment (the jobs container, a stateless provider)."""
+    s = setup_input(full)
     d = os.path.join(_irods_home(), ".irods")
     os.makedirs(d, exist_ok=True)
-    _chown(d)
+    _chown(d, _user(s))
     f = os.path.join(d, "irods_environment.json")
-    _write(f, json.dumps(setup_input(full)["service_account_environment"], indent=4) + "\n", 0o644)
+    _write(f, json.dumps(s["service_account_environment"], indent=4) + "\n", _user(s), 0o644)
     return f
 
 
@@ -252,24 +268,24 @@ def catalog_has_zone(db: Dict[str, Any], wait: int = 120) -> bool:
 
 def _from_catalog(s: Dict[str, Any]) -> List[str]:
     """What setup_irods.py writes on a first setup, for a zone that already exists."""
-    etc = paths.p("/etc/irods")
-    _write(os.path.join(etc, "server_config.json"), json.dumps(s["server_config"], indent=4) + "\n")
+    etc, user = paths.p("/etc/irods"), _user(s)
+    _write(os.path.join(etc, "server_config.json"), json.dumps(s["server_config"], indent=4) + "\n", user)
     d = os.path.join(_irods_home(), ".irods")
     os.makedirs(d, exist_ok=True)
-    _chown(d)
+    _chown(d, user)
     _write(os.path.join(d, "irods_environment.json"), json.dumps(s["service_account_environment"], indent=4) + "\n",
-           0o644)
+           user, 0o644)
     db = s["server_config"]["plugin_configuration"]["database"]
     _write(os.path.join(_irods_home(), ".odbc.ini"),
            "[iRODS Catalog]\nDriver=PostgreSQL\nDescription=iRODS Catalog\nTrace=No\n"
-           f"Database={db['name']}\nServername={db['host']}\nPort={db['port']}\nReadOnly=No\nConnSettings=\n")
+           f"Database={db['name']}\nServername={db['host']}\nPort={db['port']}\nReadOnly=No\nConnSettings=\n", user)
     # Without core.dvm the rule language cannot read session variables (RE_UNABLE_TO_READ_SESSION_VAR).
     for f in ("core.dvm", "core.fnm"):
         dst = os.path.join(etc, f)
         if not os.path.exists(dst):
             shutil.copyfile(os.path.join(_irods_home(), "packaging", f + ".template"), dst)
             os.chmod(dst, 0o644)
-            _chown(dst)
+            _chown(dst, user)
     return ["server_config.json and the service account environment from yoda.yml (existing catalog)"]
 
 
@@ -290,7 +306,7 @@ def _setup_irods(s: Dict[str, Any]) -> List[str]:
             raise ProviderError(f"setup_irods.py failed ({p.returncode}):\n{p.stderr.strip() or p.stdout.strip()}")
         print("setup_irods.py: only the post-install test failed; continuing", file=sys.stderr)
     # setup_irods.py starts the server; the caller runs it (systemd, or the container in the foreground).
-    subprocess.run(["pkill", "-u", ACCOUNT, "irodsServer"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    subprocess.run(["pkill", "-u", _user(s), "irodsServer"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     time.sleep(3)
     return ["iRODS set up (setup_irods.py, empty catalog)"]
 
@@ -311,12 +327,13 @@ def setup(full: Dict[str, Any], stateless: bool = False, check: bool = False, wa
 def login(full: Dict[str, Any], wait: int = 120) -> None:
     """iinit as the service account until the server answers (the password is a root-only secret)."""
     pw = _need("irods_admin_password")
+    user = full["zone"]["service_account"]
     deadline = time.time() + wait
     while True:
-        p = subprocess.run(["runuser", "-u", ACCOUNT, "--", "iinit"], input=pw + "\n", text=True,
+        p = subprocess.run(["runuser", "-u", user, "--", "iinit"], input=pw + "\n", text=True,
                            stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, cwd="/")
         if p.returncode == 0:
             return
         if time.time() >= deadline:
-            raise ProviderError(f"iinit as {ACCOUNT} failed for {wait}s: {p.stderr.strip()}")
+            raise ProviderError(f"iinit as {user} failed for {wait}s: {p.stderr.strip()}")
         time.sleep(2)
