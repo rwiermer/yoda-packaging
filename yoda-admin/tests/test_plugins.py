@@ -248,3 +248,27 @@ def test_a_plugin_without_a_build_for_this_irods_is_refused(cat):
     assert any("no build for the iRODS release" in e for e in cfgmod.validate({"irods": {"plugins": {"late": {}}}}))
     with pytest.raises(plugins.PluginError, match="upstream has not released"):
         plugins.packages(["late"], "noble")
+
+
+def test_enable_writes_dropin_with_profile_and_makes_secrets(root):
+    from yoda_admin import secrets as sec
+    write(os.path.join(paths.ETC, "plugins", "demo.yml"), yaml.safe_dump({
+        "name": "demo", "kind": "rule_engine", "package": "irods-demo", "version": "1",
+        "shared_objects": ["rule_engines/libdemo.so"],
+        "defaults": {"rule_engine": {"instance_name": "demo-instance", "plugin_name": "demo",
+                                     "plugin_specific_configuration": {}}},
+        "secrets": {"demo_token": {"generated": True}},
+        "quickstart": {"config": {"rule_engine": {"plugin_specific_configuration": {"host": "broker"}}}}}))
+    r = plugins.enable("demo", "quickstart")
+    d = yaml.safe_load(open(r["dropin"]))
+    assert d == {"irods": {"plugins": {"demo": {"rule_engine": {"plugin_specific_configuration": {"host": "broker"}}}}}}
+    assert r["secrets"] == ["demo_token"] and sec.read("demo_token")
+    assert plugins.enable("demo")["secrets"] == []                 # kept; no profile: empty settings
+    assert yaml.safe_load(open(r["dropin"]))["irods"]["plugins"]["demo"] == {}
+    assert plugins.disable("demo") and not os.path.exists(r["dropin"]) and not plugins.disable("demo")
+
+
+def test_enable_unknown_or_invalid_leaves_no_dropin(root):
+    with pytest.raises(plugins.PluginError, match="not in the plugin catalog"):
+        plugins.enable("nope")
+    assert not os.path.exists(plugins.dropin_path("nope"))

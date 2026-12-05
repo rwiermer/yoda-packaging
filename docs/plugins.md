@@ -68,6 +68,10 @@ Drop-ins merge per key, so one file can enable a plugin and another can set its 
 `yoda-admin secrets set <name>`, or with `yoda_secrets` in Ansible. A literal value under a key
 such as `password`, `secret`, `token` or `key` is refused by `yoda-admin config validate`.
 
+On a host without Ansible, `yoda-admin plugins enable <name>` writes such a drop-in
+(`yoda.d/40-plugin-<name>.yml`, empty settings, so the catalog defaults apply), validates the
+configuration and generates the plugin's own secrets; `yoda-admin plugins disable <name>` removes it.
+
 **Plugins outside the catalog.** These work too: give the whole `rule_engine` stanza (or the
 `plugin_configuration`). In that case you install the package yourself.
 
@@ -106,9 +110,10 @@ replace any literal secrets with `{secret: ...}`.
 `./yoda plugin add` does three things:
 
 - It writes a drop-in with the catalog's quickstart settings, for example the broker address
-  `ANONYMOUS@broker:5672`.
-- It generates any secrets the plugin generates itself.
-- It writes `config/plugins/Dockerfile`.
+  `ANONYMOUS@broker:5672`, and generates any secrets the plugin generates itself
+  (`yoda-admin plugins enable <name> --profile quickstart`).
+- It copies `quickstart/plugins/Dockerfile` to `config/plugins/Dockerfile`, where a site can
+  change it.
 
 `./yoda up` then builds a site image, `yoda-provider-site:<version>-<hash>`, which is the provider
 image plus the plugin packages. The provider and the jobs service run it. The hash covers the base
