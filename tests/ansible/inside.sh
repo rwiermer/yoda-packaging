@@ -103,6 +103,23 @@ grep -q '^\[OK  \] publication.inbox' /tmp/checkpub.log && grep -q '^\[OK  \] pu
   || fail "yoda-admin check --publication: inbox or OAI-PMH not checked"
 pass "yoda-admin check --publication: DataCite (mock), inbox and public web server"
 
+echo "== host settings (docs/hardening.md)"
+n="$(runuser -u postgres -- psql -d ICAT -tAc "SELECT count(*) FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid
+     WHERE c.relname LIKE 'idx_yoda_%' AND i.indisvalid")"
+[ "$n" = 5 ] || fail "catalog indexes: $n of 5"
+[ "$(runuser -u postgres -- psql -d postgres -tAc "SELECT rolpassword LIKE 'SCRAM-SHA-256\$%' FROM pg_authid WHERE rolname = 'irods'")" = t ] \
+  || fail "catalog password not stored as scram-sha-256"
+if command -v apt-get >/dev/null; then
+  apt-cache policy irods-runtime | grep -q 'Candidate: '"$(dpkg-query -W -f '${Version}' irods-runtime)" || fail "irods-runtime not held"
+else
+  grep -q '^irods-runtime-0:' /etc/dnf/plugins/versionlock.list && dnf -q versionlock list | grep -q irods-runtime || fail "irods-runtime not held"
+fi
+for u in yoda-portal yoda-davrods yoda-jobs yoda-moai; do
+  [ "$(systemctl show -p UMask --value "$u")" = 0027 ] || fail "$u: UMask"
+  systemd-analyze security "$u" 2>/dev/null | tail -1
+done
+pass "catalog indexes, scram-sha-256, iRODS held, unit sandboxes"
+
 echo "== second run changes nothing"
 run > /tmp/run2.log 2>&1 || { tail -40 /tmp/run2.log; fail "second run"; }
 grep -E 'changed=0 ' /tmp/run2.log >/dev/null || { grep -B3 'changed:' /tmp/run2.log | head -30; fail "second run changed something"; }

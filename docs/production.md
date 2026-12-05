@@ -102,8 +102,9 @@ The provider's own TLS (iRODS on 1247) is separate: `provider.crt` and `provider
 ### Packages and images
 
 - Install only from the signed repository; the repository role checks its key.
-- Hold iRODS at its version (the provider role installs exact versions; for hand installs see
-  [packages.md](packages.md#2-irods-pinned)). Leave OS security updates on.
+- Hold iRODS at its version (the repository role pins it, `yoda_irods_hold`; for hand installs see
+  [packages.md](packages.md#2-irods-pinned) and [hardening.md](hardening.md#hold-irods)). Leave OS
+  security updates on.
 - Images: deploy by full version tag or digest, never `latest`, and verify signatures with cosign
   ([quickstart.md](quickstart.md#verifying-the-images-optional)). Rebuild site images when a
   release or scan reports fixed vulnerabilities (`build/scan-images.sh`).
@@ -113,7 +114,7 @@ The provider's own TLS (iRODS on 1247) is separate: `provider.crt` and `provider
 What the packages already do:
 
 - Every Yoda service runs as its own unprivileged user under a systemd unit with sandboxing
-  (`NoNewPrivileges`, `ProtectSystem`, `PrivateTmp` and more); the images run non-root with a
+  (`NoNewPrivileges`, `ProtectSystem`, `PrivateTmp`, `UMask=0027` and more); the images run non-root with a
   read-only root file system, no capabilities and `no-new-privileges`.
 - Generated configuration and secrets are owned and readable per service.
 
@@ -128,8 +129,9 @@ their own tooling (CIS benchmarks, a central baseline):
   AppArmor on Ubuntu;
 - SSH: keys only, no root login, management network only.
 
-The Yoda specific settings and a checklist for each of these are being worked out separately and
-will get their own chapter.
+[Hardening](hardening.md) has each of these as a checklist, what the Ansible roles set by default
+(iRODS held at its release, its ports in firewalld, `scram-sha-256` for the catalog), and the
+opt-in `yoda.deploy.hardening` role for hosts without a baseline of their own.
 
 ## The catalog database
 
@@ -137,9 +139,11 @@ will get their own chapter.
   Use `scram-sha-256` passwords, and TLS if the database is on another host.
 - Tune it for the catalog size (`shared_buffers`, `work_mem`, `effective_cache_size`), as for any
   iRODS catalog.
-- The upstream Yoda playbook adds indexes to the catalog for portal search and browsing
-  (`yoda_database_indexes`). They are not created by these packages yet; on a large zone, add
-  them with your DBA.
+- `yoda-admin zone upgrade` creates Yoda's indexes for portal search and browsing (the
+  playbook's `yoda_database_indexes`) and the `pg_trgm` extension they need, without blocking
+  writes. On a large zone the first run takes a while. With an external database whose catalog
+  role may not create extensions, a superuser runs `CREATE EXTENSION pg_trgm;` once
+  ([hardening.md](hardening.md#in-yoda-admin-the-catalog-indexes)).
 
 ## Backups
 

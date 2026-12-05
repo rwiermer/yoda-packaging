@@ -14,6 +14,7 @@ Yoda setting is in `/etc/yoda/yoda.yml`, rendered and checked by `yoda-admin`.
 | `yoda.deploy.portal`, `yoda.deploy.davrods` | the portal and DavRODS, behind your TLS proxy |
 | `yoda.deploy.public` | the public host: landing pages, OAI-PMH, SSH inbox |
 | `yoda.deploy.publication_keys` | pins the publication SSH keys both ways |
+| `yoda.deploy.hardening` | opt-in host baseline (sysctl, kernel modules, firewalld); not in the playbooks |
 
 Playbooks: `yoda.deploy.single_host` (everything on one host) and `yoda.deploy.multi_host`
 (a separate public host).
