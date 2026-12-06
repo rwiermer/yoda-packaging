@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import grp
 import os
+import pwd
 import secrets as _rnd
 import shutil
 import stat
@@ -105,8 +106,10 @@ def problems() -> List[str]:
 
 # The one service that reads a secret file itself (at start); its group gets read access
 # (0640). Every other secret is root only (0600): yoda-admin renders it into a root-written file.
+# SERVICE_ACCOUNT: the primary group of the iRODS service account (zone.service_account).
+SERVICE_ACCOUNT = "@service_account"
 READERS = {
-    "token_database_password": "irods",      # zone upgrade and jobs, as the iRODS service account
+    "token_database_password": SERVICE_ACCOUNT,   # zone upgrade and jobs, as the iRODS service account
     "flask_secret_key": "yoda-portal",
     "oidc_client_secret": "yoda-portal",
     "moai_db_password": "yoda-moai",          # rendered into settings.ini, which yoda-moai reads
@@ -114,8 +117,18 @@ READERS = {
 DIR_MODE = 0o711   # services traverse the directory to their own secret only
 
 
+def _service_account() -> str:
+    from . import config as cfgmod
+    try:
+        return cfgmod.with_defaults(cfgmod.load(paths.ETC))["zone"]["service_account"]
+    except Exception:  # noqa: BLE001  an invalid yoda.yml is reported by `config validate`
+        return cfgmod.SCHEMA["zone"]["service_account"][1]
+
+
 def _gid(group: str) -> int:
     try:
+        if group == SERVICE_ACCOUNT:
+            return pwd.getpwnam(_service_account()).pw_gid
         return grp.getgrnam(group).gr_gid
     except KeyError:
         return -1

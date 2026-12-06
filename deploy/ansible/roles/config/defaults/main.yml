@@ -3,6 +3,11 @@
 # only enforce the configuration and install what is missing.
 yoda_update: true
 yoda_packages: [yoda-admin, yoda-ruleset, yoda-pam, yoda-portal, yoda-davrods, davrods, yoda-public]
+# The iRODS service account: iRODS, the Yoda ruleset and its scheduled jobs run as this user.
+# Written to yoda.yml as zone.service_account (only when it is not irods, so existing hosts keep
+# an unchanged yoda.yml); the provider role creates it (yoda_service_group, yoda_service_uid,
+# yoda_service_gid). Changing it on a host that already runs iRODS: see docs/ansible.md.
+yoda_service_account: irods
 # /etc/yoda/yoda.yml as a dict (see `yoda-admin config show` for every key and default).
 yoda_config: {}
 # Drop-ins in /etc/yoda/yoda.d: file name (without .yml) -> dict. They override yoda.yml.

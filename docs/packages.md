@@ -104,6 +104,11 @@ sudo groupadd --system irods
 sudo useradd --system --gid irods --home-dir /var/lib/irods --shell /bin/bash irods
 ```
 
+Another name works too: create that account the same way (home `/var/lib/irods`), set
+`zone.service_account` in `yoda.yml` (step 5) and use it for `User=`, `Group=` in `irods.service`
+and for every `sudo -u irods` below. `yoda-admin config render` then gives it the ruleset's
+directories and writes a drop-in that runs `yoda-jobs` as it.
+
 ## 3. The catalog database
 
 Skip this if your DBA provides the database. On the provider, with the distribution's PostgreSQL

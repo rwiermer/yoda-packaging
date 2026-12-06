@@ -213,6 +213,11 @@ Every variable with its default. Settings of Yoda itself are not variables: they
 | `yoda_irods_hold` | `true` | repository | hold the iRODS packages at `yoda_irods_version` (apt pin, dnf versionlock) so OS updates cannot move them |
 | `yoda_update` | `true` | config | install Yoda updates within the channel on every run |
 | `yoda_packages` | all Yoda packages | config | the Yoda packages the roles may install and update |
+| `yoda_service_account` | `irods` | config, provider | the account iRODS, the ruleset and the jobs run as (`zone.service_account`); see [The service account](#the-service-account) |
+| `yoda_service_group` | the account's name | provider | its primary group |
+| `yoda_service_uid`, `yoda_service_gid` | none (next free system IDs) | provider | fixed IDs for a new account and group, e.g. for a vault on NFS |
+| `yoda_service_account_migrate` | `false` | provider | allow moving a host that already runs iRODS to another account |
+| `yoda_service_account_migrate_paths` | `[]` | provider | with it, more paths to give to the new account (vaults outside `/var/lib/irods`) |
 | `yoda_config` | `{}` | config | `/etc/yoda/yoda.yml` as a dict |
 | `yoda_config_dropins` | `{}` | config | `/etc/yoda/yoda.d/<name>.yml`, name to dict |
 | `yoda_secrets` | `{}` | config | secrets, name to value |
@@ -254,6 +259,57 @@ and `public.listen` (see [production.md](production.md#tls-proxy)), and check th
 ```sh
 ssh yoda.example.org sudo -u irods yoda-admin check --zone --http
 ```
+
+### The service account
+
+iRODS, the Yoda ruleset that runs inside it and the scheduled jobs (`yoda-jobs`) all run as one
+system account, `irods` by default. To use another one, for example to follow a site naming
+scheme or to give the account fixed IDs for a vault on NFS, set it in the inventory before the
+first run:
+
+```yaml
+# site.yml
+yoda_service_account: yoda
+yoda_service_group: yoda          # default: the account's name
+yoda_service_uid: 950             # optional, both
+yoda_service_gid: 950
+```
+
+The config role writes it to `yoda.yml` as `zone.service_account` (not when it is `irods`, so an
+existing `yoda.yml` stays the same), which is where `yoda-admin` takes it from. Set it there only
+through `yoda_service_account`; a different `yoda_config.zone.service_account` stops the run. The
+provider role then:
+
+- creates the group and the account (system account, shell `/bin/bash`, home `/var/lib/irods`,
+  which the iRODS packages and `setup_irods.py` expect); an existing local account of that name
+  is used, but gets this primary group and that home;
+- runs iRODS as it (`User=` and `Group=` in `irods.service`, which the role writes) and passes it
+  to `setup_irods.py`, which gives it `/etc/irods`, `/var/lib/irods` and the default vault
+  `/var/lib/irods/Vault`, and writes `/etc/irods/service_account.config` (the iRODS packages read
+  that file on every upgrade);
+- has `yoda-admin config render` give it the ruleset's directories (`/var/lib/yoda/ruleset`,
+  `/var/log/yoda/jobs`), the TLS files in `/etc/irods/tls`, read access to `rules_uu.cfg` and the
+  secret `token_database_password`, the publication SSH key in its home, and a drop-in
+  `/etc/systemd/system/yoda-jobs.service.d/50-yoda-service-account.conf` that runs `yoda-jobs` as
+  it (the packaged unit says `irods`; the packages are the same on every host);
+- runs `yoda-admin zone upgrade` as it.
+
+Commands this manual shows as `sudo -u irods ...` then run as your account:
+`sudo -u yoda yoda-admin check --zone`.
+
+The portal (`yoda-portal`), DavRODS (`yoda-davrods`) and the public host (`yoda-moai`, `inbox`)
+keep their own accounts, which the packages create. The catalog role in PostgreSQL is
+`database.user`, also `irods` by default, and is not affected.
+
+**Changing it on a running host.** A run that finds `/etc/irods/server_config.json` owned by
+another account stops and says so. Set `yoda_service_account_migrate: true` for one run to move
+the host: the role stops iRODS and `yoda-jobs`, gives everything the old account owns in
+`/etc/irods`, `/var/lib/irods` (the default vault included), `/var/lib/yoda/ruleset` and
+`/var/log/yoda/jobs` to the new account (`chown -R --from=<old uid>`), and starts them again.
+Vaults of other resources are yours to name in `yoda_service_account_migrate_paths`; a vault on
+NFS is often easier to keep by giving the new account the old UID. On a large vault the `chown`
+takes a while, and iRODS is down meanwhile. The old account stays; remove it yourself once
+nothing runs as it (`crontab -u irods -l`, `ps -u irods`).
 
 ### External catalog database
 
