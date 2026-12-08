@@ -199,7 +199,7 @@ init)
   oldvols="$(docker volume ls -q --filter label=com.docker.compose.project=yoda 2>/dev/null || true)"
   if [ -n "$olddirs" ] || [ -n "$oldvols" ]; then
     echo "A Yoda stack exists on this host already${olddirs:+, made in $(echo "$olddirs" | xargs)}"
-    echo "(volumes: $(echo "$oldvols" | xargs)). It does not work with the new passwords ./yoda init makes. Either"
+    echo "($(echo "$oldvols" | grep -c . || true) data volumes, e.g. yoda_db). It does not work with the new passwords ./yoda init makes. Either"
     echo "  - keep it: use its config/ (move it here: mv <old dir>/config $PWD/), then ./yoda up, or"
     echo "  - remove it and its data (the zone, all files in it): ./yoda down -v, then ./yoda init again."
     exit 1
