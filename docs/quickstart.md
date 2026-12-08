@@ -111,8 +111,17 @@ tested with them; use Docker Engine as above.
 
 ## Get the images
 
-The stack runs three Yoda images: `yoda-provider`, `yoda-portal` and `yoda-davrods`. Use the
-released ones, or build them yourself from this repository.
+The stack runs the Yoda images `yoda-provider`, `yoda-portal`, `yoda-davrods`, `yoda-public` and
+`yoda-datacite-mock`. Build them from your checkout, or use the released ones with a checkout of
+that release.
+
+The images and the quickstart files of a checkout (`compose.yml`, the `./yoda` script,
+`yoda.yml.example`) go together: `./yoda` runs `yoda-admin` commands in the provider image, and
+`compose.yml` expects the services those images have. A checkout of `main` is usually ahead of the
+last release, so on `main` build the images ([Your own build](#your-own-build)). `./yoda init
+--registry` compares the commit an image was built from (its `org.opencontainers.image.revision`
+label) with your checkout, and stops before it writes anything when the images' sources
+(`components/`, `versions.env`) changed since.
 
 ### The released images (no build)
 
@@ -145,9 +154,8 @@ cd deploy/quickstart
 
 Which version to choose:
 
-- The quickstart files (`compose.yml`, the `./yoda` script, `yoda.yml.example`) belong to a
-  release too. Use the version in `versions.env` of your checkout (`YODA_VERSION`), or check out
-  the tag of the release you run (`git checkout v2.1.4-1`).
+- The quickstart files belong to a release too: check out the tag of the release you run
+  (`git checkout v2.1.4-1`), and use the version in its `versions.env` (`YODA_VERSION`).
 - Pin an exact tag (`2.1.4` or `2.1.4-1`) for a stack that changes only when you decide. `2.1`
   gets each patch release when you next pull.
 
@@ -205,11 +213,12 @@ done
 
 ### Your own build
 
-To run a change of your own in the images, or a version that has not been released:
+For a checkout of `main`, a change of your own in the images, or a version that has not been
+released:
 
 ```sh
 build/build-packages.sh noble    # deb packages into dist/noble (the images are built from these)
-build/build-images.sh            # yoda-provider, yoda-portal and yoda-davrods images
+build/build-images.sh            # the images, from those packages
 cd deploy/quickstart
 ./yoda init                      # without --registry: the images you just built
 ./yoda up
@@ -373,6 +382,9 @@ Things to know:
   (password in `config/secrets/oidc_test_user_password`).
 - To start over with an empty zone: `./yoda down -v`, then `./yoda up` and `./yoda demo`. The
   `-v` removes all data in the stack.
+- One stack per host: `./yoda init` stops when a stack exists already (its containers or data
+  volumes, also from another checkout or directory), because its zone keeps the passwords of the
+  `config/` that made it. Use that `config/`, or remove the old stack with `./yoda down -v`.
 
 ### Publication
 

@@ -63,17 +63,21 @@ where configuration flows: [docs/architecture.md](docs/architecture.md).
 ## Quick start
 
 From a fresh Ubuntu 24.04 or Rocky/Alma/RHEL 9 host, including installing Docker and the other
-prerequisites: [docs/quickstart.md](docs/quickstart.md). In short:
+prerequisites: [docs/quickstart.md](docs/quickstart.md). In short, from a checkout of `main`
+(needs Docker with Buildx, git and curl):
 
 ```sh
+build/build-packages.sh noble && build/build-images.sh   # the images of this checkout, about 10 minutes
 cd deploy/quickstart
-./yoda init --registry ghcr.io/rwiermer   # the released, signed images of this checkout's version; --oidc: test IdP
+./yoda init                                    # --oidc: also a test IdP
 ./yoda up
 ./yoda demo                                    # optional: demo users, groups and sample data
 ```
 
-To build the images yourself instead (needs Docker with Buildx, git and curl):
-`build/build-packages.sh noble && build/build-images.sh`, then `./yoda init` without `--registry`.
+`main` is usually ahead of the last release, and its `./yoda` needs images built from the same
+sources. To skip the build, check out a release and use its published images instead:
+`./yoda init --registry ghcr.io/rwiermer` ([docs/quickstart.md](docs/quickstart.md#the-released-images-no-build)).
+`./yoda init` checks that the images match the checkout and says so when they do not.
 
 `./yoda up` waits until the stack is healthy, then prints the URLs and how to sign in (`./yoda info`
 prints it again): the portal at https://localhost as `rods`, with the password in

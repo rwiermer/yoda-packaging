@@ -60,6 +60,13 @@ if [ -n "$(plugin_names)" ]; then
 fi
 cmd="${1:-help}"; shift || true
 
+# Containers of this stack (Compose project yoda) made from another directory: an older checkout,
+# or quickstart/ before the move. Compose reuses a container whose service did not change, and such
+# a container still mounts its secrets from that directory, which may be gone.
+other_dirs() {
+  docker ps -a --filter label=com.docker.compose.project=yoda \
+    --format '{{.Label "com.docker.compose.project.working_dir"}}' 2>/dev/null | sort -u | grep -vxF "$PWD" || true
+}
 need_config() { [ -e config/yoda.yml ] || { echo "no config/ yet: run ./yoda init first"; exit 1; }; }
 url() { awk -v k="$1:" '/^urls:/{u=1; next} /^[^ #]/{u=0} u && $1==k {print $2; exit}' config/yoda.yml; }
 # host[:port] -> host, and -> port (443 when none)
@@ -155,6 +162,25 @@ init)
     if [ -n "$REG" ]; then echo "pulling $IMG"; docker pull -q "$IMG" >/dev/null || { echo "cannot pull $IMG"; exit 1; }
     else echo "image $IMG not found: build it (build/build-packages.sh noble && build/build-images.sh), or use the released images: ./yoda init --registry ghcr.io/rwiermer (docs/quickstart.md)"; exit 1; fi
   fi
+  # A released image is built from one commit of this repository. This ./yoda (and the yoda-admin
+  # commands it runs in the image) may need what a newer checkout added to the images' sources, so
+  # stop before writing config/ when those sources changed since that commit (docs/quickstart.md).
+  if [ -n "$REG" ] && git -C ../.. rev-parse --git-dir >/dev/null 2>&1; then
+    rev="$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$IMG" 2>/dev/null || true)"
+    if [ -n "$rev" ] && git -C ../.. cat-file -e "$rev^{commit}" 2>/dev/null; then
+      if ! git -C ../.. diff --quiet "$rev" -- components versions.env; then
+        n="$(git -C ../.. rev-list --count "$rev..HEAD" 2>/dev/null || echo some)"
+        echo "$IMG is built from commit ${rev:0:12}; this checkout is $n commits further, and the images'"
+        echo "sources (components/, versions.env) changed since, so this ./yoda does not work with them."
+        echo "Build the images of this checkout (about 10 minutes; docs/quickstart.md, \"Your own build\"):"
+        echo "  (cd ../.. && build/build-packages.sh noble && build/build-images.sh) && ./yoda init"
+        echo "or check out the release those images belong to (git checkout ${rev:0:12}) and follow its docs."
+        exit 1
+      fi
+    elif [ -n "$rev" ]; then
+      echo "note: cannot check that $IMG matches this checkout: commit ${rev:0:12} is not in it (a shallow clone?)"
+    fi
+  fi
   DAV_PORT="${DAV_PORT:-$PORT}"; ANON_PORT="${ANON_PORT:-$DAV_PORT}"; PUB_PORT="${PUB_PORT:-$PORT}"
   if [ -n "$PUBLICATION" ] && [ "$DATACITE" = test ]; then
     # A DataCite test account (https://doi.test.datacite.org). DATACITE_USERNAME, DATACITE_PREFIX
@@ -166,6 +192,21 @@ init)
   fi
   sfx() { [ "$1" = 443 ] || printf ':%s' "$1"; }
   if [ -e config/yoda.yml ]; then echo "config/ exists; not overwriting"; exit 1; fi
+  # A stack made before (in this directory, another checkout, or quickstart/ before the move) keeps
+  # its zone in Docker volumes, with the passwords of the config/ that made it: new secrets do not
+  # open it, and its containers would mount files from the old directory.
+  olddirs="$(other_dirs)"
+  oldvols="$(docker volume ls -q --filter label=com.docker.compose.project=yoda 2>/dev/null || true)"
+  if [ -n "$olddirs" ] || [ -n "$oldvols" ]; then
+    echo "A Yoda stack exists on this host already${olddirs:+, made in $(echo "$olddirs" | xargs)}"
+    echo "(volumes: $(echo "$oldvols" | xargs)). It does not work with the new passwords ./yoda init makes. Either"
+    echo "  - keep it: use its config/ (move it here: mv <old dir>/config $PWD/), then ./yoda up, or"
+    echo "  - remove it and its data (the zone, all files in it): ./yoda down -v, then ./yoda init again."
+    exit 1
+  fi
+  # On any failure below, remove the half-made config/, so ./yoda up does not start from it.
+  # Some files in it belong to the containers' users: remove them in the image when rm cannot.
+  trap 'rm -rf config 2>/dev/null || docker run --rm -v "$PWD:/q" --entrypoint rm "$IMG" -rf /q/config; echo "./yoda init failed; config/ removed"' EXIT
   mkdir -p config/yoda.d config/secrets config/tls config/themes config/plugins
   sed -e "s/@DOMAIN@/$DOMAIN/g" -e "s/@PORTAL_PORT@/$(sfx "$PORT")/" -e "s/@DAVRODS_PORT@/$(sfx "$DAV_PORT")/" \
     -e "s/@ANONYMOUS_PORT@/$(sfx "$ANON_PORT")/" -e "s/@PUBLIC_PORT@/$(sfx "$PUB_PORT")/" yoda.yml.example > config/yoda.yml
@@ -188,14 +229,14 @@ init)
     rm -f provider.csr ext.cnf ca.srl
     chmod 0600 ca.key provider.key
     # Compose mounts file secrets with their host owner and mode; the portal image runs as UID 10001.
-    chown 10001:10001 /etc/yoda/secrets/flask_secret_key && chmod 0600 /etc/yoda/secrets/flask_secret_key
+    chown 10001:10001 /etc/yoda/secrets/flask_secret_key; chmod 0600 /etc/yoda/secrets/flask_secret_key
     # Anubis signs its challenge cookies with this key (runs as UID 1000), so they survive restarts.
     openssl rand -hex 32 > /etc/yoda/secrets/anubis_key
-    chown 1000:1000 /etc/yoda/secrets/anubis_key && chmod 0600 /etc/yoda/secrets/anubis_key
+    chown 1000:1000 /etc/yoda/secrets/anubis_key; chmod 0600 /etc/yoda/secrets/anubis_key
     # Publication: the provider signs in to the inbox with publication_ssh_key; the inbox
     # (yoda-public, UID 10003) proves itself with public_inbox_host_key. Both public halves go
     # into config/yoda.d/30-publication.yml, so the pair is pinned both ways.
-    chown 10003:10003 /etc/yoda/secrets/public_inbox_host_key && chmod 0600 /etc/yoda/secrets/public_inbox_host_key
+    chown 10003:10003 /etc/yoda/secrets/public_inbox_host_key; chmod 0600 /etc/yoda/secrets/public_inbox_host_key
     yoda-admin publication pubkey > /etc/yoda/tls/publication.pub
     yoda-admin publication hostkey > /etc/yoda/tls/inbox_host_key.pub'
   if [ -n "$PUBLICATION" ]; then
@@ -259,12 +300,18 @@ PUB
   echo "Host ports: portal $PORT, WebDAV $DAV_PORT, anonymous WebDAV $ANON_PORT, published data $PUB_PORT, iRODS $IRODS_PORT"
   if [ -n "$PUBLICATION" ]; then echo "Publication: on, DataCite $DATACITE (config/yoda.d/30-publication.yml)"; fi
   echo "Admin password (iRODS user rods): config/secrets/irods_admin_password"
+  trap - EXIT
   ;;
 up)
   need_config
   wait=(--wait --wait-timeout 600)
   args=(); for a in "$@"; do if [ "$a" = --no-wait ]; then wait=(); else args+=("$a"); fi; done
   prof=()
+  olddirs="$(other_dirs)"
+  if [ -n "$olddirs" ]; then
+    echo "Containers of this stack were made in $(echo "$olddirs" | xargs): recreating them from here."
+    args+=(--force-recreate)
+  fi
   # The portal always mounts this secret; it stays empty without OIDC. Same for the inbox key.
   [ -e config/secrets/oidc_client_secret ] || install -m 0600 /dev/null config/secrets/oidc_client_secret
   [ -e config/secrets/public_inbox_host_key ] || install -m 0600 /dev/null config/secrets/public_inbox_host_key
