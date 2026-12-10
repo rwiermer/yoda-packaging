@@ -22,7 +22,7 @@ services:
 
   provider:
     # YODA_PROVIDER_IMAGE: the site image with iRODS plugins (./yoda plugin add, docs/plugins.md).
-    image: ${YODA_PROVIDER_IMAGE:-${YODA_REGISTRY:-}yoda-provider:${YODA_VERSION:-2.1.4}}
+    image: ${YODA_PROVIDER_IMAGE:-${YODA_REGISTRY:-}yoda-provider:${YODA_VERSION:-2.1.5}}
     hostname: provider
     depends_on:
       db: {condition: service_healthy}
@@ -41,7 +41,7 @@ services:
     restart: unless-stopped
 
   jobs:
-    image: ${YODA_PROVIDER_IMAGE:-${YODA_REGISTRY:-}yoda-provider:${YODA_VERSION:-2.1.4}}
+    image: ${YODA_PROVIDER_IMAGE:-${YODA_REGISTRY:-}yoda-provider:${YODA_VERSION:-2.1.5}}
     depends_on:
       provider: {condition: service_healthy}
     shm_size: 100mb
@@ -56,7 +56,7 @@ services:
     restart: unless-stopped
 
   portal:
-    image: ${YODA_REGISTRY:-}yoda-portal:${YODA_VERSION:-2.1.4}
+    image: ${YODA_REGISTRY:-}yoda-portal:${YODA_VERSION:-2.1.5}
     depends_on: [provider]
     read_only: true
     tmpfs: ["/tmp:exec,mode=1777"]   # mod_wsgi-express writes and runs its apachectl here
@@ -73,7 +73,7 @@ services:
     restart: unless-stopped
 
   davrods:
-    image: ${YODA_REGISTRY:-}yoda-davrods:${YODA_VERSION:-2.1.4}
+    image: ${YODA_REGISTRY:-}yoda-davrods:${YODA_VERSION:-2.1.5}
     depends_on:
       provider: {condition: service_healthy}
     read_only: true
@@ -129,7 +129,7 @@ services:
   # publication on). The provider copies landing pages and metadata over SSH to public-inbox;
   # public serves them with moai (OAI-PMH); public-harvest loads new metadata into moai.
   public:
-    image: ${YODA_REGISTRY:-}yoda-public:${YODA_VERSION:-2.1.4}
+    image: ${YODA_REGISTRY:-}yoda-public:${YODA_VERSION:-2.1.5}
     profiles: [publication]
     environment: {YODA_ROLE: web}
     read_only: true
@@ -145,7 +145,7 @@ services:
     restart: unless-stopped
 
   public-harvest:
-    image: ${YODA_REGISTRY:-}yoda-public:${YODA_VERSION:-2.1.4}
+    image: ${YODA_REGISTRY:-}yoda-public:${YODA_VERSION:-2.1.5}
     profiles: [publication]
     environment: {YODA_ROLE: harvest}
     # After public: containers that share a new volume fill it from the image at the same time
@@ -164,7 +164,7 @@ services:
     restart: unless-stopped
 
   public-inbox:
-    image: ${YODA_REGISTRY:-}yoda-public:${YODA_VERSION:-2.1.4}
+    image: ${YODA_REGISTRY:-}yoda-public:${YODA_VERSION:-2.1.5}
     profiles: [publication]
     environment: {YODA_ROLE: inbox}
     # After public: containers that share a new volume fill it from the image at the same time
@@ -186,7 +186,7 @@ services:
   # Answers the DataCite REST calls of the ruleset and registers nothing (datacite.mode: mock).
   # Its log shows each call: ./yoda logs datacite-mock
   datacite-mock:
-    image: ${YODA_REGISTRY:-}yoda-datacite-mock:${YODA_VERSION:-2.1.4}
+    image: ${YODA_REGISTRY:-}yoda-datacite-mock:${YODA_VERSION:-2.1.5}
     profiles: [datacite-mock]
     read_only: true
     cap_drop: [ALL]

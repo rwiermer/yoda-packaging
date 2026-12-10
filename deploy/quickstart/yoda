@@ -35,7 +35,7 @@ if [ -f config/dev.env ]; then set -a; . config/dev.env; set +a; fi
 if [ -f config/ports.env ]; then set -a; . config/ports.env; set +a; fi
 # Which images (./yoda init --registry/--version): YODA_REGISTRY and YODA_VERSION.
 if [ -f config/images.env ]; then set -a; . config/images.env; set +a; fi
-VERSION="${YODA_VERSION:-2.1.4}"
+VERSION="${YODA_VERSION:-2.1.5}"
 IMG="${YODA_REGISTRY:-}yoda-provider:$VERSION"
 # iRODS plugins (./yoda plugin add, docs/plugins.md): the provider runs a site image, $IMG plus the
 # plugin packages, tagged by a hash of what goes into it, so ./yoda up rebuilds it exactly when

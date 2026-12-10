@@ -1,6 +1,6 @@
 namespace: yoda
 name: deploy
-version: 2.1.4
+version: 2.1.5
 readme: README.md
 authors: [yoda-packaging project]
 description: Unofficial prototype, not supported by the Yoda team. Install Yoda on virtual machines from the yoda-packaging deb/rpm repository.
